@@ -1,5 +1,25 @@
 export interface Issue { path: string; message: string }
-export interface Destination { id: string; name: string; path: string; writable: boolean; availableTo: string[] }
+export interface Destination {
+  id: string;
+  name: string;
+  path: string;
+  displayPath?: string;
+  icon?: string;
+  writable: boolean;
+  availableTo: string[];
+  builtIn?: boolean;
+  defaultName?: string;
+  defaultPath?: string;
+}
+export interface DestinationInput { id?: string; name: string; path: string; icon?: string }
+export interface DestinationUpdateInput { id: string; name?: string; path?: string; icon?: string | null }
+export interface DestinationMutationResult {
+  ok: boolean;
+  destination?: Destination;
+  destinations: Destination[];
+  skills: SkillSummary[];
+  issues: Issue[];
+}
 export interface SourceRecord { path: string; repository?: string; revision?: string; subpath?: string; replaced?: boolean }
 export interface StoredSkill { id: string; name: string; description: string; linkName: string; canonicalPath: string; contentHash: string; sources: SourceRecord[]; enabled: boolean; destinations: string[]; linkedDestinations: string[]; issues: Issue[] }
 export interface SkillSummary extends StoredSkill { contentState: 'ready' | 'changed' | 'missing' | 'invalid' }
@@ -29,7 +49,60 @@ export type BulkAction = 'enable' | 'disable' | 'delete' | 'keep';
 export interface BulkResult extends OperationResult { failedIds: string[] }
 export interface RestorePreview { previewId: string; backupPath: string; skills: { id: string; name: string; locations: string[]; preservedLocations: string[]; exportOnlyLocations: string[] }[]; issues: Issue[] }
 export interface RestoreResult extends OperationResult { backupPath: string }
+
+export interface SyncConfig {
+  enabled: boolean;
+  directory: string;
+  intervalSeconds: number;
+  deviceId?: string;
+}
+
+export interface SyncConflict {
+  key: string;
+  name: string;
+  kind: 'content' | 'edit-delete' | 'delete-edit';
+  localPath?: string;
+  conflictCopyName?: string;
+  conflictCopyId?: string;
+  message: string;
+}
+
+export interface SyncResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  directory?: string;
+  at: string;
+  pushed: string[];
+  pulled: string[];
+  updatedMetadata: string[];
+  deletedLocal: string[];
+  deletedRemote: string[];
+  conflicts: SyncConflict[];
+  issues: Issue[];
+  changed: boolean;
+}
+
+export interface SyncStatus {
+  config: SyncConfig;
+  configPath: string;
+  lastSyncAt?: string;
+  lastResult?: SyncResult;
+}
+
+export interface HeadlessSetupResult {
+  ok: boolean;
+  dryRun: boolean;
+  adopted: { name: string; linkName: string; destinations: string[] }[];
+  alreadyManaged: number;
+  skippedConflicts: { name: string; paths: string[] }[];
+  skippedIssues: Issue[];
+  skippedExternal: number;
+  issues: Issue[];
+}
+
 export interface SkillsBridge {
+  platform: string;
   bulk(action: BulkAction, ids: string[]): Promise<BulkResult>;
   restorePreview(): Promise<RestorePreview>;
   restoreApply(previewId: string): Promise<RestoreResult>;
@@ -44,7 +117,12 @@ export interface SkillsBridge {
   fixBrokenLinks(previewId: string): Promise<OperationResult>;
   enable(id: string): Promise<OperationResult>;
   disable(id: string): Promise<OperationResult>;
-  setDestinations(id: string, destinationIds: string[]): Promise<OperationResult>;
+  setDestinations(id: string, destinationIds: string[], options?: { keepUnmapped?: boolean }): Promise<OperationResult>;
+  destinations(): Promise<Destination[]>;
+  addDestination(input: DestinationInput): Promise<DestinationMutationResult>;
+  updateDestination(input: DestinationUpdateInput): Promise<DestinationMutationResult>;
+  removeDestination(id: string): Promise<DestinationMutationResult>;
+  resetDestination(id: string): Promise<DestinationMutationResult>;
   delete(id: string): Promise<OperationResult>;
   removeMissing(id: string): Promise<OperationResult>;
   importPreview(source: string): Promise<ImportPreview | SetupPreview>;
@@ -53,4 +131,8 @@ export interface SkillsBridge {
   reveal(id: string): Promise<void>;
   browseMarketplace(): Promise<void>;
   cancelImport(): Promise<void>;
+  syncStatus(): Promise<SyncStatus>;
+  syncConfigure(config: Partial<SyncConfig>): Promise<SyncStatus>;
+  syncNow(): Promise<SyncResult>;
+  onSkillsChanged(listener: () => void): () => void;
 }

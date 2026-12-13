@@ -7,7 +7,8 @@ export function ErrorNotice({ message, locations, busy, onRetry }: {
 }) {
   const readable = message.replace(/^(?:Error:\s*)?Error invoking remote method ['"][^'"]+['"]:\s*(?:Error:\s*)?/, '').replace(/^Error:\s*/, '');
   const importFailure = /Import failed with code|Cannot start Git|fatal:|Cloning into/i.test(readable);
-  const technical = importFailure || /\bE[A-Z]{2,}\b|(?:^|[\s'"(])\/|[A-Za-z]:[\\/]|\n/.test(readable) || readable.length > 200;
+  const directDestinationError = /^(?:Destination |Choose a (?:dedicated|parent) skills folder|Cannot move |Remove active links for |A destination |Built-in destinations |Only built-in destinations |Enter a destination )/i.test(readable);
+  const technical = !directDestinationError && (importFailure || /\bE[A-Z]{2,}\b|(?:^|[\s'"(])\/|[A-Za-z]:[\\/]|\n/.test(readable) || readable.length > 200);
   const location = locations.find(item => readable.includes(item.path));
   const summary = !technical ? readable
     : importFailure ? 'Could not import these skills.'

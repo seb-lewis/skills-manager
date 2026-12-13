@@ -1,60 +1,156 @@
 # Skills Manager
 
-**Find, add, and manage your AI coding skills in one Mac app.**
-
-Skills are folders of instructions and supporting files that coding assistants use for tasks such as reviewing code or writing docs. Skills Manager works with **Claude Code, Codex, Pi, and OpenCode**.
-
-Keep one shared copy of a skill. Edit its files once, and every tool linked to it sees the change. Search one list, turn skills on or off, and change many at once.
-
-[Download for Mac — Apple Silicon](https://github.com/seb-lewis/skills-manager/releases/tag/v0.1.0)
+Manage and sync your AI coding skills across macOS and Windows — [macOS (Apple Silicon)](https://github.com/seb-lewis/skills-manager/releases) · [Windows (x64)](https://github.com/seb-lewis/skills-manager/releases)
 
 ![Your skills in one searchable collection](docs/screenshots/collection.png)
 
 ## What you can do
 
-- **Find what is installed.** See skills across your coding tools in one searchable list.
+- **Keep one shared copy.** Skills are folders of instructions and supporting files used by coding tools such as **Claude Code, Codex, Antigravity, Pi, OpenCode**, and any custom local destination. Edit a skill once and every linked tool sees the change.
+- **Find what is installed.** See skills across your coding tools in one searchable, keyboard-first list (`⌘K`/`Ctrl+K` or `/` to search, `↑`/`↓` to move, `Space` to toggle, `Enter` to inspect, `⌘Enter`/`Ctrl+Enter` to toggle the top search result, `⌘I`/`Ctrl+I` to import).
 - **Bring your skills with you.** Import existing skill folders or add skills from GitHub and skills.sh.
-- **Control your collection.** Enable, disable, or delete skills individually or in bulk. Disabling keeps the skill's files.
-- **Keep your current setup.** Skills stay linked in the folders where they were found. Add links to other locations only when you choose them.
+- **Control your collection.** Enable, disable, edit destinations, repair links, or delete skills individually or in bulk (`Shift+Space` / `Shift+Click` / `⌘A`/`Ctrl+A`). Disabling keeps the skill's files.
+- **Keep your current setup.** Skills stay linked in the folders where they were found—using symlinks on macOS and directory junctions on Windows (no Administrator privileges required).
+- **Sync across machines.** Configure a private shared directory in `~/.skills-manager/sync.json` (or **Settings → Sync**) for automatic background bidirectional sync (including `--background` at OS login), plus headless `--sync-once` for scripts and servers.
 - **Leave when you want.** Undo setup to put normal skill folders back before removing the app.
 
 ## Install
 
-1. [Download the Mac app](https://github.com/seb-lewis/skills-manager/releases/tag/v0.1.0) and unzip it.
+### macOS (Apple Silicon)
+
+1. Download the macOS `arm64` zip from the [releases page](https://github.com/seb-lewis/skills-manager/releases) and unzip it.
 2. Move **Skills Manager.app** to **Applications**.
 3. Open the app.
 
-This early preview is for **Apple Silicon Macs**. It is not signed with an Apple Developer ID or notarized, so macOS may block it. If you choose to open it, follow [Apple's instructions](https://support.apple.com/en-us/102445).
+This release is not signed with an Apple Developer ID or notarized, so macOS may block it. If you choose to open it, follow [Apple's instructions](https://support.apple.com/en-us/102445).
+
+### Windows (x64)
+
+1. Download the Windows `x64` zip from the [releases page](https://github.com/seb-lewis/skills-manager/releases) and extract it.
+2. Run **Skills Manager.exe**.
+
+Windows builds use NTFS directory junctions for destination links so Skills Manager works without Administrator privileges or Developer Mode.
+
+## Supported destinations
+
+Built-in destinations are preconfigured below, and you can edit any destination's label or folder (including built-ins) or add and remove custom destinations in **Settings → Destinations** (saved locally in `~/.skills-manager/destinations.json`, taking effect immediately without restarting).
+
+| Destination ID | Tool | Default path |
+| --- | --- | --- |
+| `agents` | Shared Agents (Codex, OpenCode) | `~/.agents/skills` |
+| `claude` | Claude Code (and OpenCode) | `~/.claude/skills` |
+| `antigravity` | Antigravity | `~/.gemini/config/skills` |
+| `pi` | Pi | `~/.pi/agent/skills` |
+| `opencode` | OpenCode | `~/.config/opencode/skills` (or `$XDG_CONFIG_HOME/opencode/skills`) |
+| `codex` | Codex | `~/.codex/skills` (or `$CODEX_HOME/skills`) |
+
+- **Safe path changes & removal:** Changing a destination's path safely moves only managed links owned by Skills Manager and rejects overlapping or occupied targets before changing disk state. Removing a custom destination removes only owned links and never deletes unrelated files.
+- **Harness logos & icon picker:** Skills Manager bundles offline brand marks for 20 popular coding harnesses (**Claude Code, Codex, Gemini CLI, Antigravity, OpenCode, Pi, Cursor, GitHub Copilot, Windsurf, Cline, Roo Code, Kilo Code, Amp, Goose, Kiro, Trae, Junie, OpenHands, Devin, and Qwen Code**) while keeping a generic icon for **Shared Agents**. Names, aliases, destination IDs, and common folders match automatically, and **Settings → Destinations** includes an icon picker (with all 20 harness logos, neutral glyphs, and an **Automatic** reset) to customize any destination locally without changing its sync ID or links.
+- **Cross-machine portability:** Custom destinations use stable IDs derived from their name (for example, `Cursor` → `cursor`). Absolute local paths and icon overrides stay in `~/.skills-manager/destinations.json` and are never synced. Skills assigned to a destination that is not yet configured on another machine retain that assignment without creating unapproved folders and activate automatically once you map that destination locally.
+
+![Customize destinations and pick harness icons in Settings](docs/screenshots/destinations-picker.png)
+
+## Fast keyboard & collection workflows
+
+- **Search & rank:** Search focuses automatically on launch (`⌘K` / `Ctrl+K`, `⌘F` / `Ctrl+F`, or `/`) and ranks exact and prefix name matches ahead of description and source matches.
+- **Quick toggle & inspect:** From search, press `Enter` to open the top match, `⌘Enter` / `Ctrl+Enter` to toggle it immediately, or `↓` / `↑` to move into the list. In the list, press `Space` to toggle the focused skill (non-blocking per row), `Enter` to inspect details, or click a row's destination icons to jump straight to **Edit locations**.
+- **Filters & bulk actions:** Filter by view (**All skills**, **Enabled**, **Disabled**, and **Needs review** when issues exist) or by destination in the sidebar. Select rows with `Shift+Space`, `Shift+Click`, or `⌘A` / `Ctrl+A` to reveal inline bulk actions (**Keep current files**, **Enable**, **Disable**, **Delete**). Press `Esc` to unwind selection, search, and filters.
+- **Inline fixes & sync:** Rows needing attention show one-click inline actions (**Keep current files**, **Repair**, **Remove active links**). Once a shared sync folder is configured, the sidebar shows a one-click **Sync now** (or **Sync issues**) action. Press `⌘I` / `Ctrl+I` to open **Import**.
 
 ## Start with the skills you already have
 
-Choose **Review existing skills**. The app finds existing skills, groups identical copies, and lets you resolve name conflicts before applying setup. Open **File changes** to see what will change.
+Choose **Review existing skills** (or run `--setup-existing` headlessly). The app finds existing skills, groups identical copies, and lets you resolve name conflicts before applying setup.
 
-Setup copies each skill to `~/.skills-manager/skills/` and verifies the copy. It then replaces the original folder with a file-system link—a shortcut to the stored copy. Your coding tools still find the skill at the same location.
+Setup copies each skill to `~/.skills-manager/skills/` and verifies the copy. It then replaces the original folder with a link to the stored copy so your coding tools keep finding the skill at the same location.
 
 ![Review existing skills before setup](docs/screenshots/setup.png)
+
+## Sync between machines
+
+Skills Manager syncs through a **private shared directory** that you connect across machines separately (for example with **Syncthing** or **SSH/rsync**).
+
+- Each device writes only inside its own `devices/<deviceId>/` folder inside the shared directory, with immutable content-addressed snapshots and vector clocks—avoiding Syncthing mutable-index conflicts.
+- Syncs portable skill files, `enabled` state, and `destinations`.
+- Preserves local `sources` paths and local POSIX permissions (including executable script bits across macOS ↔ Windows round-trips).
+- Never overwrites unrelated files in the shared folder or in destination folders.
+- Preserves both sides on concurrent content conflicts (keeping your local skill untouched and saving the remote copy disabled as `<name>-conflict-<hash>`).
+
+### Config file (`~/.skills-manager/sync.json`)
+
+```json
+{
+  "enabled": true,
+  "directory": "/Users/you/Sync/skills-manager",
+  "intervalSeconds": 60,
+  "deviceId": "macbook"
+}
+```
+
+- `enabled`: enables automatic scheduled sync while the app is running (including in the background after closing the window).
+- `directory`: absolute path (or `~/...`) to your private Syncthing/SSH-synced folder.
+- `intervalSeconds`: automatic sync interval in seconds (default `60`, minimum `10`, `0` disables background polling).
+- `deviceId`: optional stable identifier for this machine (generated automatically if omitted).
+
+### Background login launch (`--background`)
+
+Start the single-instance app hidden at OS login so automatic sync runs without popping open a window:
+
+**macOS:**
+```sh
+"/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --background
+```
+
+**Windows (PowerShell / Startup shortcut):**
+```powershell
+& ".\Skills Manager.exe" --background
+```
+
+- When launched with `--background` and automatic sync is enabled (`enabled: true`, `directory` set, `intervalSeconds > 0`), the scheduler starts hidden (with the macOS Dock icon hidden until you open the window). If automatic sync is disabled, `--background` exits cleanly instead of idling.
+- Closing the last window keeps the single-instance sync scheduler running while automatic sync is enabled; launching **Skills Manager** normally reopens and focuses the window (even when no window is open).
+- Explicitly quitting the app (e.g. `⌘Q` on macOS) or disabling automatic sync stops the scheduler and exits cleanly when no window is open.
+
+### Headless CLI (packaged app)
+
+Run the packaged binary headlessly without opening a window:
+
+**macOS:**
+```sh
+"/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --add-destination --dest-name "Cursor" --dest-path "$HOME/.cursor/skills"
+"/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --list-destinations
+"/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --configure-sync --sync-dir "$HOME/Sync/skills-manager" --interval 60
+"/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --setup-existing --dry-run
+"/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --setup-existing --sync-once
+"/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --sync-once
+```
+
+**Windows (PowerShell):**
+```powershell
+& ".\Skills Manager.exe" --add-destination --dest-name "Cursor" --dest-path "C:\Users\$env:USERNAME\.cursor\skills"
+& ".\Skills Manager.exe" --list-destinations
+& ".\Skills Manager.exe" --configure-sync --sync-dir "C:\Users\$env:USERNAME\Sync\skills-manager" --interval 60
+& ".\Skills Manager.exe" --setup-existing --dry-run
+& ".\Skills Manager.exe" --setup-existing --sync-once
+& ".\Skills Manager.exe" --sync-once
+```
+
+- `--list-destinations`, `--add-destination`, `--update-destination <id>`, `--remove-destination <id>`, and `--reset-destination <id>` (with `--dest-name`, `--dest-path`, optional `--dest-id`, and optional `--dest-icon <id|auto>`) manage `~/.skills-manager/destinations.json` with the same link-preservation and safety checks as the GUI.
+- `--setup-existing` adopts only clean, non-conflicting existing personal skills in place and leaves name conflicts, external skills, and issue-bearing folders untouched.
+- `--sync-once` runs one serialized bidirectional sync cycle (coordinated via `~/.skills-manager/sync.lock` so it is safe even while the GUI app is open) and exits `0` on clean completion or `1` if issues occurred.
+- Add `--json` for machine-readable output or `--home <path>` to target a specific home directory.
 
 ## Add new skills
 
 Choose **Import**, then select a local folder or paste a GitHub repository, skills.sh link, or supported `skills add` command. Select the skills you want, choose their locations, and import them.
 
-For a new local source, Import copies the files and leaves that source folder unchanged. Skills already installed in a coding tool go through the setup review.
-
 ![Choose skills and locations before importing](docs/screenshots/import.png)
-
-Some tools read the same folders. For example, [OpenCode also searches `~/.claude/skills`](https://opencode.ai/docs/skills/#discovery). You do not need to add another link just for OpenCode.
 
 ## Undo setup or remove the app
 
-Open **Settings → Undo setup** to review the locations that will be restored, then choose **Restore skills**. Skills restored to these locations become available again, even if you had disabled them. Missing or conflicting locations are left unchanged; their skills are still included in the export.
-
-Undo also saves the full collection in a `Skills Manager Export-…` folder in your home folder. The review shows its exact path before you start.
-
-Once Undo completes and you have checked your saved skills, move the app to the Trash. Removing only the app leaves the managed files and links in place.
+Open **Settings → Undo setup** to review the locations that will be restored, then choose **Restore skills**. Undo also saves the full collection in a `Skills Manager Export-…` folder in your home folder.
 
 ## More information
 
-- [Preview limits and release notes](docs/RELEASE.md)
+- [Release notes and known limits](docs/RELEASE.md)
 - [Build from source](docs/DEVELOPMENT.md)
 - [Report a problem](https://github.com/seb-lewis/skills-manager/issues)
 - [MIT license](LICENSE) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md)

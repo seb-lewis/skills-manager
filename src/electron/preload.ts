@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { SkillsBridge } from '../shared/types'
 
 const bridge: SkillsBridge = {
+  platform: process.platform,
   acceptChanges: id => ipcRenderer.invoke('skills:acceptChanges', id),
   bulk: (action, ids) => ipcRenderer.invoke('skills:bulk', { action, ids }),
   restorePreview: () => ipcRenderer.invoke('skills:restorePreview'),
@@ -16,7 +17,12 @@ const bridge: SkillsBridge = {
   fixBrokenLinks: previewId => ipcRenderer.invoke('skills:fixBrokenLinks', previewId),
   enable: id => ipcRenderer.invoke('skills:enable', id),
   disable: id => ipcRenderer.invoke('skills:disable', id),
-  setDestinations: (id, destinationIds) => ipcRenderer.invoke('skills:setDestinations', { id, destinationIds }),
+  setDestinations: (id, destinationIds, options) => ipcRenderer.invoke('skills:setDestinations', { id, destinationIds, options }),
+  destinations: () => ipcRenderer.invoke('skills:destinations'),
+  addDestination: input => ipcRenderer.invoke('skills:addDestination', input),
+  updateDestination: input => ipcRenderer.invoke('skills:updateDestination', input),
+  removeDestination: id => ipcRenderer.invoke('skills:removeDestination', id),
+  resetDestination: id => ipcRenderer.invoke('skills:resetDestination', id),
   delete: id => ipcRenderer.invoke('skills:delete', id),
   removeMissing: id => ipcRenderer.invoke('skills:removeMissing', id),
   importPreview: source => ipcRenderer.invoke('skills:importPreview', source),
@@ -24,7 +30,15 @@ const bridge: SkillsBridge = {
   rescan: () => ipcRenderer.invoke('skills:rescan'),
   reveal: id => ipcRenderer.invoke('skills:reveal', id),
   browseMarketplace: () => ipcRenderer.invoke('skills:browseMarketplace'),
-  cancelImport: () => ipcRenderer.invoke('skills:cancelImport')
+  cancelImport: () => ipcRenderer.invoke('skills:cancelImport'),
+  syncStatus: () => ipcRenderer.invoke('skills:syncStatus'),
+  syncConfigure: config => ipcRenderer.invoke('skills:syncConfigure', config),
+  syncNow: () => ipcRenderer.invoke('skills:syncNow'),
+  onSkillsChanged: listener => {
+    const handler = () => listener()
+    ipcRenderer.on('skills:changed', handler)
+    return () => ipcRenderer.removeListener('skills:changed', handler)
+  },
 }
 
 contextBridge.exposeInMainWorld('skillsManager', bridge)
