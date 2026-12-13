@@ -47,7 +47,8 @@ function destinationInput(value: unknown): DestinationInput {
   const name = text(raw.name)
   const folder = text(raw.path)
   const id = raw.id !== undefined ? text(raw.id) : undefined
-  return { ...(id ? { id } : {}), name, path: folder }
+  const icon = raw.icon !== undefined ? text(raw.icon) : undefined
+  return { ...(id ? { id } : {}), name, path: folder, ...(icon ? { icon } : {}) }
 }
 
 function destinationUpdateInput(value: unknown): DestinationUpdateInput {
@@ -56,8 +57,18 @@ function destinationUpdateInput(value: unknown): DestinationUpdateInput {
   const id = text(raw.id)
   const name = raw.name !== undefined ? text(raw.name) : undefined
   const folder = raw.path !== undefined ? text(raw.path) : undefined
-  if (name === undefined && folder === undefined) throw new Error('Invalid destination.')
-  return { id, ...(name !== undefined ? { name } : {}), ...(folder !== undefined ? { path: folder } : {}) }
+  let icon: string | null | undefined
+  if ('icon' in raw && raw.icon !== undefined) {
+    if (raw.icon === null || raw.icon === '') icon = null
+    else icon = text(raw.icon)
+  }
+  if (name === undefined && folder === undefined && icon === undefined) throw new Error('Invalid destination.')
+  return {
+    id,
+    ...(name !== undefined ? { name } : {}),
+    ...(folder !== undefined ? { path: folder } : {}),
+    ...(icon !== undefined ? { icon } : {}),
+  }
 }
 
 function syncPatch(value: unknown): Partial<SyncConfig> {

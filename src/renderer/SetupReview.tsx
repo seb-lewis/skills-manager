@@ -3,6 +3,7 @@ import { Checkbox } from "./components/ui/checkbox";
 import { RadioGroup, RadioItem } from "./components/ui/radio-group";
 import { Tabs, TabsItem, TabsPanel } from "./components/ui/tabs";
 import { Button, AppAccordion } from "./AppControls";
+import { DestinationIcon } from "./DestinationIcons";
 import { useId, useState } from "react";
 import { validName, sameName, isInsideDisplayPath, joinDisplayPath, hasDisplayPathSegment } from "../shared/validation";
 import type { Destination, ScannedSkill, SetupPreview } from "../shared/types";
@@ -162,7 +163,7 @@ export function SetupReview({ preview, selected, onSelected, editedNames, onEdit
       {preview.issues.length > 0 && <AppAccordion className="review-notices" title={<>Unavailable paths ({preview.issues.length})</>}><ul>{preview.issues.map((issue, index) => <li key={index}><strong>{issue.message}</strong><code>{issue.path}</code>{preview.brokenLinks.some(link => link.path === issue.path) && <small>{preview.brokenLinks.find(link => link.path === issue.path)?.kind === "restore" ? "Restore link" : "Remove link"}</small>}</li>)}</ul></AppAccordion>}
       {unavailable.length > 0 && <AppAccordion className="review-notices" title={<>Unavailable skills ({unavailable.length})</>}><ul>{unavailable.map(skill => <li key={skill.id}><strong>{skill.name}</strong><Locations paths={locations([skill])} />{skill.issues.map((issue, index) => <small key={index}>{issue.message}</small>)}</li>)}</ul></AppAccordion>}
       {external.length > 0 && <AppAccordion className="review-notices" title={<>External skills ({external.length})</>}><ul>{external.map(skill => <li key={skill.id}><strong>{skill.name}</strong><Locations paths={locations([skill])} />{skill.issues.map((issue, index) => <small key={index}>{issue.message}</small>)}</li>)}</ul></AppAccordion>}
-      <AppAccordion className="setup-destinations" title={<>Add destinations</>}><div className="target-options">{destinations.filter(destination => destination.writable).map(destination => <label key={destination.id}><Checkbox disabled={busy} checked={targets.includes(destination.id)} onCheckedChange={() => onTargets(targets.includes(destination.id) ? targets.filter(id => id !== destination.id) : [...targets, destination.id])} />{destination.name}</label>)}</div></AppAccordion>
+      <AppAccordion className="setup-destinations" title={<>Add destinations</>}><div className="target-options">{destinations.filter(destination => destination.writable).map(destination => <label key={destination.id}><Checkbox disabled={busy} checked={targets.includes(destination.id)} onCheckedChange={() => onTargets(targets.includes(destination.id) ? targets.filter(id => id !== destination.id) : [...targets, destination.id])} /><DestinationIcon destination={destination} />{destination.name}</label>)}</div></AppAccordion>
     </div>
   </>;
 }

@@ -1,6 +1,7 @@
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { validDestinationIconId } from '../shared/harnessIcons';
 import type { Destination } from '../shared/types';
 import { destinationIdFromName, sameName, validDestinationId } from '../shared/validation';
 import { atomicJson } from './catalog';
@@ -11,11 +12,12 @@ export interface StoredDestinationEntry {
   id: string;
   name: string;
   path: string;
+  icon?: string;
 }
 
 export interface DestinationsConfigFile {
   version: 1;
-  overrides: Record<string, { name?: string; path?: string }>;
+  overrides: Record<string, { name?: string; path?: string; icon?: string }>;
   custom: StoredDestinationEntry[];
 }
 
@@ -78,6 +80,14 @@ export function validateDestinationName(raw: string): string {
     throw new Error('Enter a destination name.');
   }
   return name;
+}
+
+export function validateDestinationIcon(raw: string): string {
+  const icon = raw.trim().toLowerCase();
+  if (!validDestinationIconId(icon)) {
+    throw new Error('Choose a valid destination icon.');
+  }
+  return icon;
 }
 
 export function resolveDestinationId(name: string, explicitId?: string): string {
@@ -223,14 +233,23 @@ function emptyConfig(): DestinationsConfigFile {
 function parseConfigRaw(raw: unknown): DestinationsConfigFile {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return emptyConfig();
   const obj = raw as Record<string, unknown>;
-  const overrides: Record<string, { name?: string; path?: string }> = {};
+  const overrides: Record<string, { name?: string; path?: string; icon?: string }> = {};
   if (obj.overrides && typeof obj.overrides === 'object' && !Array.isArray(obj.overrides)) {
     for (const [id, entry] of Object.entries(obj.overrides as Record<string, unknown>)) {
       if (!validDestinationId(id) || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
       const rec = entry as Record<string, unknown>;
       const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : undefined;
       const folder = typeof rec.path === 'string' && rec.path.trim() ? rec.path.trim() : undefined;
-      if (name || folder) overrides[id] = { ...(name ? { name } : {}), ...(folder ? { path: folder } : {}) };
+      const icon = typeof rec.icon === 'string' && validDestinationIconId(rec.icon.trim().toLowerCase())
+        ? rec.icon.trim().toLowerCase()
+        : undefined;
+      if (name || folder || icon) {
+        overrides[id] = {
+          ...(name ? { name } : {}),
+          ...(folder ? { path: folder } : {}),
+          ...(icon ? { icon } : {}),
+        };
+      }
     }
   }
   const custom: StoredDestinationEntry[] = [];
@@ -241,7 +260,10 @@ function parseConfigRaw(raw: unknown): DestinationsConfigFile {
       if (typeof rec.id !== 'string' || !validDestinationId(rec.id)) continue;
       if (typeof rec.name !== 'string' || !rec.name.trim()) continue;
       if (typeof rec.path !== 'string' || !rec.path.trim()) continue;
-      custom.push({ id: rec.id, name: rec.name.trim(), path: rec.path.trim() });
+      const icon = typeof rec.icon === 'string' && validDestinationIconId(rec.icon.trim().toLowerCase())
+        ? rec.icon.trim().toLowerCase()
+        : undefined;
+      custom.push({ id: rec.id, name: rec.name.trim(), path: rec.path.trim(), ...(icon ? { icon } : {}) });
     }
   }
   return { version: 1, overrides, custom };
@@ -287,6 +309,7 @@ export function buildDestinationsFromConfig(
         // Keep built-in default path if persisted override is invalid or overlapping.
       }
     }
+    const icon = override?.icon && validDestinationIconId(override.icon) ? override.icon : undefined;
     usedIds.add(base.id);
     usedNames.add(name.toLowerCase());
     result.push({
@@ -294,6 +317,7 @@ export function buildDestinationsFromConfig(
       name,
       path: destPath,
       displayPath: formatDisplayPath(destPath, home),
+      ...(icon ? { icon } : {}),
       builtIn: true,
       defaultName: base.defaultName ?? base.name,
       defaultPath: base.defaultPath ?? base.path,
@@ -311,6 +335,7 @@ export function buildDestinationsFromConfig(
     } catch {
       continue;
     }
+    const icon = entry.icon && validDestinationIconId(entry.icon) ? entry.icon : undefined;
     usedIds.add(entry.id);
     usedNames.add(name.toLowerCase());
     result.push({
@@ -318,6 +343,7 @@ export function buildDestinationsFromConfig(
       name,
       path: destPath,
       displayPath: formatDisplayPath(destPath, home),
+      ...(icon ? { icon } : {}),
       writable: true,
       availableTo: [name],
       builtIn: false,
@@ -359,17 +385,19 @@ export async function saveDestinationsConfig(
   paths: RuntimePaths,
   destinations: Destination[],
 ): Promise<void> {
-  const overrides: Record<string, { name?: string; path?: string }> = {};
+  const overrides: Record<string, { name?: string; path?: string; icon?: string }> = {};
   const custom: StoredDestinationEntry[] = [];
   for (const dest of destinations) {
     const base = paths.builtInDestinations.find(b => b.id === dest.id);
+    const icon = dest.icon && validDestinationIconId(dest.icon) ? dest.icon : undefined;
     if (base) {
-      const patch: { name?: string; path?: string } = {};
+      const patch: { name?: string; path?: string; icon?: string } = {};
       if (dest.name !== base.name) patch.name = dest.name;
       if (!samePath(dest.path, base.path)) patch.path = dest.path;
-      if (patch.name || patch.path) overrides[dest.id] = patch;
+      if (icon) patch.icon = icon;
+      if (patch.name || patch.path || patch.icon) overrides[dest.id] = patch;
     } else {
-      custom.push({ id: dest.id, name: dest.name, path: dest.path });
+      custom.push({ id: dest.id, name: dest.name, path: dest.path, ...(icon ? { icon } : {}) });
     }
   }
   const payload: DestinationsConfigFile = { version: 1, overrides, custom };

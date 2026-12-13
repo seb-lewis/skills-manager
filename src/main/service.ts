@@ -17,6 +17,7 @@ import {
   readDestinationsConfig,
   resolveDestinationId,
   saveDestinationsConfig,
+  validateDestinationIcon,
   validateDestinationName,
   validateDestinationPath,
 } from './destinations';
@@ -1243,7 +1244,11 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
     const changed = next.length !== paths.destinations.length
       || next.some((item, index) => {
         const current = paths.destinations[index];
-        return !current || current.id !== item.id || current.name !== item.name || !samePath(current.path, item.path);
+        return !current
+          || current.id !== item.id
+          || current.name !== item.name
+          || current.icon !== item.icon
+          || !samePath(current.path, item.path);
       });
     if (changed) applyDestinationsInMemory(next);
     return [...paths.destinations];
@@ -1258,12 +1263,16 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
         throw new Error(`A destination with ID "${id}" already exists.`);
       }
       checkUniqueDestinationName(paths.destinations, name);
+      const icon = input.icon !== undefined && input.icon.trim() !== ''
+        ? validateDestinationIcon(input.icon)
+        : undefined;
       const resolvedPath = await validateDestinationPath(input.path, paths);
       const destination: Destination = {
         id,
         name,
         path: resolvedPath,
         displayPath: formatDisplayPath(resolvedPath, paths.home),
+        ...(icon ? { icon } : {}),
         writable: true,
         availableTo: [name],
         builtIn: false,
@@ -1311,6 +1320,11 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
     if (!existing) throw new Error('Destination not found.');
     const nextName = input.name !== undefined ? validateDestinationName(input.name) : existing.name;
     checkUniqueDestinationName(paths.destinations, nextName, existing.id);
+    const nextIcon = input.icon === null || input.icon === ''
+      ? undefined
+      : input.icon !== undefined
+        ? validateDestinationIcon(input.icon)
+        : existing.icon;
     const nextPath = input.path !== undefined
       ? await validateDestinationPath(input.path, paths, { excludeId: existing.id })
       : existing.path;
@@ -1322,6 +1336,8 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
         name: nextName,
         availableTo: existing.builtIn ? existing.availableTo : [nextName],
       };
+      if (nextIcon) updated.icon = nextIcon;
+      else delete updated.icon;
       const nextDestinations = paths.destinations.map(d => d.id === existing.id ? updated : d);
       await saveDestinationsConfig(paths, nextDestinations);
       applyDestinationsInMemory(nextDestinations);
@@ -1378,6 +1394,8 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
       displayPath: formatDisplayPath(nextPath, paths.home),
       availableTo: existing.builtIn ? existing.availableTo : [nextName],
     };
+    if (nextIcon) updated.icon = nextIcon;
+    else delete updated.icon;
     const nextDestinations = paths.destinations.map(d => d.id === existing.id ? updated : d);
     const createdNew: { file: string; target: string }[] = [];
     const removedOld: { file: string; target: string }[] = [];
@@ -1465,7 +1483,7 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
     return serial(async () => {
       const base = paths.builtInDestinations.find(d => d.id === id);
       if (!base) throw new Error('Only built-in destinations can be reset.');
-      return updateDestinationInner({ id, name: base.name, path: base.path });
+      return updateDestinationInner({ id, name: base.name, path: base.path, icon: null });
     });
   }
 

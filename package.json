@@ -1,6 +1,6 @@
 {
   "name": "skills-manager",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Manage and sync personal agent skills across macOS and Windows.",
   "author": "Skills Manager",
   "license": "MIT",

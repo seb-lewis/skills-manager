@@ -16,6 +16,18 @@ Accordion's built-in icon uses app-specific resting angles: down when closed and
 - Project: https://rsms.me/inter/
 - License: [SIL Open Font License 1.1](../src/renderer/public/fonts/Inter-OFL.txt)
 
+## LobeHub Icons (`@lobehub/icons-static-svg`)
+
+The renderer bundles 20 static SVG brand marks for popular AI coding harnesses extracted verbatim from `@lobehub/icons-static-svg@1.107.0`.
+
+- Project: https://github.com/lobehub/lobe-icons
+- Package: https://www.npmjs.com/package/@lobehub/icons-static-svg
+- Copyright: 2023 LobeHub
+- License: [MIT](../src/renderer/public/licenses/LobeHub-Icons-MIT.txt)
+- Selected files and SHA-256 hashes: [harness-icons.json](harness-icons.json)
+
+Brand logos remain the trademarks of their respective owners and are used solely to identify local coding tools.
+
 ## Package dependencies
 
 Electron, React, TypeScript, Radix UI, Motion, Lucide, and the other dependencies retain their own licenses. Exact package versions and sources are recorded in `package-lock.json`. This project's MIT license does not replace those licenses.

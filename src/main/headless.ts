@@ -19,6 +19,7 @@ export interface ParsedHeadlessArgs {
   destId?: string;
   destName?: string;
   destPath?: string;
+  destIcon?: string;
   syncDir?: string;
   intervalSeconds?: number;
   enableSync?: boolean;
@@ -99,6 +100,8 @@ export function parseHeadlessArgs(argv: string[]): ParsedHeadlessArgs {
     else if (arg.startsWith('--dest-name=')) parsed.destName = arg.slice('--dest-name='.length);
     else if (arg === '--dest-path') { parsed.destPath = nextValue(i, arg); i++; }
     else if (arg.startsWith('--dest-path=')) parsed.destPath = arg.slice('--dest-path='.length);
+    else if (arg === '--dest-icon') { parsed.destIcon = nextValue(i, arg); i++; }
+    else if (arg.startsWith('--dest-icon=')) parsed.destIcon = arg.slice('--dest-icon='.length);
     else if (arg === '--enable') parsed.enableSync = true;
     else if (arg === '--disable') parsed.enableSync = false;
     else if (arg === '--sync-dir') { parsed.syncDir = nextValue(i, arg); i++; }
@@ -132,12 +135,13 @@ const HELP_TEXT = [
   'Options:',
   '  --list-destinations        List configured local destinations',
   '  --add-destination          Add a custom local destination (requires --dest-name and --dest-path)',
-  '  --update-destination <id>  Edit a destination label or path (with --dest-name / --dest-path)',
+  '  --update-destination <id>  Edit a destination label, path, or icon (with --dest-name / --dest-path / --dest-icon)',
   '  --remove-destination <id>  Safely remove a custom local destination',
-  '  --reset-destination <id>   Reset a built-in destination to its default label and path',
+  '  --reset-destination <id>   Reset a built-in destination to its default label, path, and icon',
   '    --dest-name <name>       Destination display name',
   '    --dest-path <path>       Absolute destination skills folder path (or ~/...)',
   '    --dest-id <id>           Optional explicit stable destination ID',
+  '    --dest-icon <id|auto>    Optional local destination icon override (or "auto" to reset)',
   '  --configure-sync           Write ~/.skills-manager/sync.json',
   '    --sync-dir <path>        Private shared directory synced via Syncthing or SSH',
   '    --interval <seconds>     Automatic sync interval while app is open (default: 60, 0 disables)',
@@ -234,22 +238,30 @@ export async function runHeadless(argv: string[]): Promise<HeadlessOutput> {
 
   if (args.addDestination) {
     if (!args.destName || !args.destPath) throw new Error('--add-destination requires --dest-name and --dest-path.');
+    const icon = args.destIcon && args.destIcon !== 'auto' ? args.destIcon : undefined;
     destinationMutation = await service.addDestination({
       ...(args.destId ? { id: args.destId } : {}),
       name: args.destName,
       path: args.destPath,
+      ...(icon ? { icon } : {}),
     });
     if (!destinationMutation.ok) ok = false;
   }
 
   if (args.updateDestinationId) {
-    if (args.destName === undefined && args.destPath === undefined) {
-      throw new Error('--update-destination requires --dest-name and/or --dest-path.');
+    if (args.destName === undefined && args.destPath === undefined && args.destIcon === undefined) {
+      throw new Error('--update-destination requires --dest-name, --dest-path, and/or --dest-icon.');
     }
+    const icon = args.destIcon === undefined
+      ? undefined
+      : args.destIcon === 'auto' || args.destIcon === ''
+        ? null
+        : args.destIcon;
     destinationMutation = await service.updateDestination({
       id: args.updateDestinationId,
       ...(args.destName !== undefined ? { name: args.destName } : {}),
       ...(args.destPath !== undefined ? { path: args.destPath } : {}),
+      ...(icon !== undefined ? { icon } : {}),
     });
     if (!destinationMutation.ok) ok = false;
   }

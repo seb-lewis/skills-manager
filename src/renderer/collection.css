@@ -21,13 +21,13 @@
 .sidebar-actions button:disabled { opacity: .65; }
 .app-sidebar .warning, .app-sidebar .warning > svg, .row-destinations .quick-fix { color: var(--warning); }
 .tool-icon { flex-shrink: 0; width: 17px; height: 18px; display: inline-grid; place-items: center; color: var(--tool, currentColor); }
-.tool-icon[data-tool=agents] { --tool: #aab1ff; }
-.tool-icon[data-tool=claude] { --tool: #f9a57f; }
-.tool-icon[data-tool=claude] svg { stroke-width: 2.65; width: 20px; height: 20px; }
-.tool-icon[data-tool=antigravity] { --tool: #74ceff; }
-.tool-icon[data-tool=pi] { --tool: #ef9fc9; }
-.tool-icon[data-tool=opencode] { --tool: #d7dae3; }
-.tool-icon[data-tool=codex] { --tool: #6fd5b3; }
+.tool-icon .tool-logo-img, .tool-icon .tool-logo-mask { width: 16px; height: 16px; display: block; flex-shrink: 0; }
+.tool-icon .tool-logo-img { object-fit: contain; }
+.tool-icon .tool-logo-mask {
+  background-color: currentColor;
+  -webkit-mask-position: center; -webkit-mask-repeat: no-repeat; -webkit-mask-size: contain;
+  mask-position: center; mask-repeat: no-repeat; mask-size: contain;
+}
 .tool-icon[data-unmapped=true] { opacity: .55; }
 
 .collection {
@@ -86,8 +86,7 @@ kbd { color: #b0b2c1; font: 11px/18px Inter, sans-serif; padding: 0 5px; border:
 .row-destinations .quick-fix:hover { background: var(--notice-bg); }
 .row-destinations .tool-stack { color: var(--muted); gap: 8px; font-variant-numeric: tabular-nums; }
 .tool-stack .tool-icon { width: 23px; height: 23px; border-radius: 6px; background: color-mix(in srgb, currentColor 10%, transparent); }
-.tool-stack .tool-icon svg { width: 14px; height: 14px; }
-.tool-stack .tool-icon[data-tool=claude] svg { width: 19px; height: 19px; }
+.tool-stack .tool-icon svg, .tool-stack .tool-icon .tool-logo-img, .tool-stack .tool-icon .tool-logo-mask { width: 14px; height: 14px; }
 .row-toggle { display: grid; place-items: center; color: var(--muted); }
 .skill-row > button:last-of-type:not(.skill-select) { color: var(--muted); justify-self: center; }
 .spin { animation: spin 1s linear infinite; }

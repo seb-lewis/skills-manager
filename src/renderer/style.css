@@ -5,6 +5,7 @@
 @source "./lib";
 @source "./main.tsx";
 @source "./Collection.tsx";
+@source "./DestinationIcons.tsx";
 @source "./AppControls.tsx";
 @import "./fluid-registry.css";
 @import "./collection.css";
@@ -249,6 +250,41 @@ form > .modal-actions button:first-child { margin-right: auto; }
 .destination-editor-fields .field-label:first-child { margin-top: 0; }
 .destination-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-top: 2px; }
 .destination-editor-actions > button:first-child:nth-last-child(3) { margin-right: auto; }
+.icon-picker { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.icon-picker-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.icon-picker-trigger {
+  appearance: none; display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 230px;
+  height: 32px; padding: 0 10px; border-radius: 7px; cursor: pointer;
+  background: var(--surface-3); border: 1px solid var(--border); color: var(--foreground);
+  font-size: 12.5px; text-align: left; transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+.icon-picker-trigger:hover:not(:disabled) { background: var(--surface-4); border-color: var(--control-line); }
+.icon-picker-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.icon-picker-trigger:disabled { opacity: .6; cursor: default; }
+.icon-picker-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.icon-picker-auto { font-size: 11px; color: var(--muted); padding: 1px 5px; border-radius: 4px; background: var(--tint); flex-shrink: 0; }
+.icon-picker-chevron { margin-left: auto; color: var(--muted); transition: transform var(--fast) var(--ease); }
+.icon-picker-chevron.is-open { transform: rotate(180deg); }
+.icon-picker-panel {
+  display: flex; flex-direction: column; gap: 7px; padding: 8px; border-radius: 8px;
+  background: var(--surface-3); border: 1px solid var(--line); min-width: 0;
+}
+.icon-picker-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 3px; min-width: 0;
+}
+.icon-picker-divider { height: 1px; background: var(--line); }
+.icon-picker-option {
+  appearance: none; border: 1px solid transparent; background: transparent; cursor: pointer;
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; border-radius: 6px;
+  color: #c4c6d0; font-size: 12px; text-align: left; min-width: 0;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+.icon-picker-option:hover:not(:disabled) { background: var(--tint); color: var(--foreground); }
+.icon-picker-option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.icon-picker-option.is-selected { background: var(--accent-soft); border-color: var(--app-accent); color: #eeefff; font-weight: 550; }
+.icon-picker-option > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-picker-option .tool-icon { width: 16px; height: 16px; }
+.icon-picker-option .tool-icon svg, .icon-picker-option .tool-icon .tool-logo-img, .icon-picker-option .tool-icon .tool-logo-mask { width: 15px; height: 15px; }
 .sync-settings { display: flex; flex-direction: column; gap: 12px; }
 .sync-toggle { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; font-size: 13px; }
 .sync-folder-row { display: flex; gap: 8px; align-items: center; }

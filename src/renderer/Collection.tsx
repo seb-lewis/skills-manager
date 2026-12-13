@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Dispatch, type SetStateAction } from 'react';
 import { useReducedMotion } from 'motion/react';
 import {
-  AlertCircle, ArrowDown, ArrowUp, Asterisk, Box, Check, CircleDashed,
-  FolderOpen, Layers, LayoutGrid, LoaderCircle, Orbit, Pi, Plus, RefreshCw,
-  Search, Settings, SquareTerminal, ToggleLeft, ToggleRight, Users, X,
-  type LucideIcon,
+  AlertCircle, ArrowDown, ArrowUp, Check, CircleDashed,
+  FolderOpen, Layers, LayoutGrid, LoaderCircle, Plus, RefreshCw,
+  Search, Settings, ToggleLeft, ToggleRight, X,
 } from 'lucide-react';
 import type { BulkAction, Destination, SkillSummary, SyncStatus } from '../shared/types';
 import { Button, RowMenu } from './AppControls';
+import { DestinationIcon } from './DestinationIcons';
 import { Checkbox } from './components/ui/checkbox';
 import { Switch } from './components/ui/switch';
 
@@ -18,13 +18,7 @@ const views = {
   'Needs review': AlertCircle,
 };
 type View = keyof typeof views;
-const tools: Record<string, LucideIcon> = {
-  agents: Users, claude: Asterisk, codex: SquareTerminal, antigravity: Orbit, pi: Pi, opencode: Box,
-};
-export function DestinationIcon({ id, unmapped }: { id: string; unmapped?: boolean }) {
-  const Icon = tools[id] ?? FolderOpen;
-  return <span className="tool-icon" data-tool={id} data-unmapped={unmapped ? 'true' : undefined} aria-hidden="true"><Icon size={16} /></span>;
-}
+export { DestinationIcon };
 export function needsRepair(skill: SkillSummary) {
   return skill.contentState === 'ready' && skill.enabled && skill.issues.some(issue => issue.message === 'Some links are missing.');
 }
@@ -171,7 +165,7 @@ export function Collection(props: CollectionProps) {
         <h2>Destinations</h2>
         {destinations.filter(d => d.writable).map(d => <button key={d.id} aria-pressed={agent === d.id} title={d.name}
           onClick={() => setAgent(agent === d.id ? '' : d.id)}>
-          <DestinationIcon id={d.id} /><span className="nav-label">{d.name}</span>
+          <DestinationIcon destination={d} /><span className="nav-label">{d.name}</span>
           {agent === d.id ? <X className="nav-count" size={14} /> : <span className="nav-count">{skills.filter(s => s.destinations.includes(d.id)).length}</span>}
         </button>)}
       </nav>
@@ -188,7 +182,7 @@ export function Collection(props: CollectionProps) {
     <main className="collection" inert={inert} aria-busy={busy}>
       <header className="toolbar">
         <h1>{view}</h1>
-        {agent && <button className="filter-chip" onClick={() => setAgent('')}><DestinationIcon id={agent} />{destinationName(agent)}<X size={13} /></button>}
+        {agent && <button className="filter-chip" onClick={() => setAgent('')}><DestinationIcon id={agent} destination={destinations.find(d => d.id === agent)} />{destinationName(agent)}<X size={13} /></button>}
         <div className="search">
           <Search size={16} />
           <input ref={search} type="text" aria-label="Search skills" placeholder="Search skills" autoFocus spellCheck={false}
@@ -265,7 +259,7 @@ export function Collection(props: CollectionProps) {
                 : needsRepair(skill) ? <button className="quick-fix" disabled={blocked} onClick={() => props.onToggle(skill, true)}>Repair</button>
                 : hasActiveLinks(skill) ? <button className="quick-fix" disabled={blocked} onClick={() => props.onRemoveLinks(skill.id)}>Remove active links</button>
                 : <button className="tool-stack" aria-label={`Edit locations for ${skill.name}`} title={destinationsLabel || 'Edit locations'} disabled={blocked} onClick={e => open(e.currentTarget, true)}>
-                  {skill.destinations.slice(0, 4).map(id => <DestinationIcon key={id} id={id} unmapped={!isConfigured(id)} />)}
+                  {skill.destinations.slice(0, 4).map(id => <DestinationIcon key={id} id={id} destination={destinations.find(d => d.id === id)} unmapped={!isConfigured(id)} />)}
                   {skill.destinations.length > 4 && <span>+{skill.destinations.length - 4}</span>}
                   {!skill.destinations.length && <><Plus size={14} />Destinations</>}
                 </button>}

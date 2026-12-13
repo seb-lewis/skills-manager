@@ -4,14 +4,15 @@ export interface Destination {
   name: string;
   path: string;
   displayPath?: string;
+  icon?: string;
   writable: boolean;
   availableTo: string[];
   builtIn?: boolean;
   defaultName?: string;
   defaultPath?: string;
 }
-export interface DestinationInput { id?: string; name: string; path: string }
-export interface DestinationUpdateInput { id: string; name?: string; path?: string }
+export interface DestinationInput { id?: string; name: string; path: string; icon?: string }
+export interface DestinationUpdateInput { id: string; name?: string; path?: string; icon?: string | null }
 export interface DestinationMutationResult {
   ok: boolean;
   destination?: Destination;

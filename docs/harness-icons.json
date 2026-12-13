@@ -1,0 +1,149 @@
+{
+  "package": "@lobehub/icons-static-svg",
+  "version": "1.107.0",
+  "repository": "https://github.com/lobehub/lobe-icons",
+  "license": "MIT, Copyright (c) 2023 LobeHub",
+  "tarballSha256": "c3f6dd8001621c8e576f2b718cb0a2cea5ea988118b17b80d6a9fc95ee4ab225",
+  "files": [
+    {
+      "iconId": "claude-code",
+      "harness": "Claude Code",
+      "sourcePath": "icons/claude-color.svg",
+      "installedPath": "src/renderer/assets/harnesses/claude-color.svg",
+      "sha256": "a3101f3047a119aa11825ad9369510f0c472428c8c52d420e31bc62db44a8364"
+    },
+    {
+      "iconId": "codex",
+      "harness": "Codex",
+      "sourcePath": "icons/codex.svg",
+      "installedPath": "src/renderer/assets/harnesses/codex.svg",
+      "sha256": "d08b4e824cd6727e89617f59e4737273ff53e44c1da849d016dd64dfd08b33e1"
+    },
+    {
+      "iconId": "gemini-cli",
+      "harness": "Gemini CLI",
+      "sourcePath": "icons/geminicli-color.svg",
+      "installedPath": "src/renderer/assets/harnesses/geminicli-color.svg",
+      "sha256": "c2f54ebaa4c3b9191c6a07f7b0c66bc78e4abe486003dc564469cf650672663e"
+    },
+    {
+      "iconId": "antigravity",
+      "harness": "Antigravity",
+      "sourcePath": "icons/antigravity-color.svg",
+      "installedPath": "src/renderer/assets/harnesses/antigravity-color.svg",
+      "sha256": "652128cf55a28bb958563ee372d0bd00208d9e6fd446f523f77aafd811eef8ca"
+    },
+    {
+      "iconId": "opencode",
+      "harness": "OpenCode",
+      "sourcePath": "icons/opencode.svg",
+      "installedPath": "src/renderer/assets/harnesses/opencode.svg",
+      "sha256": "7cfa6e9d6726f7c9fa26c7d9aef0dfec52d20a137380454340f30f12ccbfd302"
+    },
+    {
+      "iconId": "pi",
+      "harness": "Pi",
+      "sourcePath": "icons/pi.svg",
+      "installedPath": "src/renderer/assets/harnesses/pi.svg",
+      "sha256": "d82978781b824273c55473822c1f243a6ed34fc6e8c2dbfe1a90dfc66ae43ee8"
+    },
+    {
+      "iconId": "cursor",
+      "harness": "Cursor",
+      "sourcePath": "icons/cursor.svg",
+      "installedPath": "src/renderer/assets/harnesses/cursor.svg",
+      "sha256": "0cb51bddf264ae108926fd554c063ef40fc1aac3c5c921ddb39ad184e4e5d0ef"
+    },
+    {
+      "iconId": "github-copilot",
+      "harness": "GitHub Copilot",
+      "sourcePath": "icons/githubcopilot.svg",
+      "installedPath": "src/renderer/assets/harnesses/githubcopilot.svg",
+      "sha256": "bbc7fddc13448236e5edea8c399d2072dc40aa5da5bca07f7a2f412405c500a3"
+    },
+    {
+      "iconId": "windsurf",
+      "harness": "Windsurf",
+      "sourcePath": "icons/windsurf.svg",
+      "installedPath": "src/renderer/assets/harnesses/windsurf.svg",
+      "sha256": "e3c836aae05a3741e33d5c5a38d4167aacfbb69e480d098b8b94cad8c90e0d08"
+    },
+    {
+      "iconId": "cline",
+      "harness": "Cline",
+      "sourcePath": "icons/cline.svg",
+      "installedPath": "src/renderer/assets/harnesses/cline.svg",
+      "sha256": "9003d2cdce82b016147b732abb4def60af55c348ba2cea2ba0b69a3c7d159b19"
+    },
+    {
+      "iconId": "roo-code",
+      "harness": "Roo Code",
+      "sourcePath": "icons/roocode.svg",
+      "installedPath": "src/renderer/assets/harnesses/roocode.svg",
+      "sha256": "34904d40bfd976b5c1c7495d2fdfdca1c137cb416bff2000184e0ee27bfb5161"
+    },
+    {
+      "iconId": "kilo-code",
+      "harness": "Kilo Code",
+      "sourcePath": "icons/kilocode.svg",
+      "installedPath": "src/renderer/assets/harnesses/kilocode.svg",
+      "sha256": "a2aef0e0bb992ebe768bfb8c3a3ab6ff2c2638448b09dd88db27877de1c07a22"
+    },
+    {
+      "iconId": "amp",
+      "harness": "Amp",
+      "sourcePath": "icons/amp-color.svg",
+      "installedPath": "src/renderer/assets/harnesses/amp-color.svg",
+      "sha256": "6df4cced9e35703d6263d65968985e8afdff68b61358daf9cc09fa16dd9b2aad"
+    },
+    {
+      "iconId": "goose",
+      "harness": "Goose",
+      "sourcePath": "icons/goose.svg",
+      "installedPath": "src/renderer/assets/harnesses/goose.svg",
+      "sha256": "8779d9a61c5b0be78a3d36cab6843ba5af86218ba2ff1b18eb918c7a8d25bb99"
+    },
+    {
+      "iconId": "kiro",
+      "harness": "Kiro",
+      "sourcePath": "icons/kiro.svg",
+      "installedPath": "src/renderer/assets/harnesses/kiro.svg",
+      "sha256": "1e56073e35799b0d7075d5376ca2d99c3d3bbf51a000a1ec3d4b0df7612c91d6"
+    },
+    {
+      "iconId": "trae",
+      "harness": "Trae",
+      "sourcePath": "icons/trae-color.svg",
+      "installedPath": "src/renderer/assets/harnesses/trae-color.svg",
+      "sha256": "e7aca314ce71b8fa0a7aece005d585772bac24266fc6688cf398e622d4acaf02"
+    },
+    {
+      "iconId": "junie",
+      "harness": "Junie",
+      "sourcePath": "icons/junie-color.svg",
+      "installedPath": "src/renderer/assets/harnesses/junie-color.svg",
+      "sha256": "cec54c8be10ba733af250feb2bd78523d2aa2bab6b3599f0717faf1a740bb031"
+    },
+    {
+      "iconId": "openhands",
+      "harness": "OpenHands",
+      "sourcePath": "icons/openhands-color.svg",
+      "installedPath": "src/renderer/assets/harnesses/openhands-color.svg",
+      "sha256": "bd25a937147d458634203f802bb3d92a361696b3e62d9e77dd23a3682c048b02"
+    },
+    {
+      "iconId": "devin",
+      "harness": "Devin",
+      "sourcePath": "icons/devin-color.svg",
+      "installedPath": "src/renderer/assets/harnesses/devin-color.svg",
+      "sha256": "beb58575f94fda57a6c1f9ed5624e6407bff405f55b6258b53032b674aadd8c8"
+    },
+    {
+      "iconId": "qwen-code",
+      "harness": "Qwen Code",
+      "sourcePath": "icons/qwen.svg",
+      "installedPath": "src/renderer/assets/harnesses/qwen.svg",
+      "sha256": "b2c16efc3bd32b88a941842d41222e1e1e0e40441222218b725afc0aef6d9a36"
+    }
+  ]
+}

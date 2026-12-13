@@ -1,5 +1,6 @@
 import { Button, AppDialog, AppAccordion } from "./AppControls";
-import { Collection, DestinationIcon, needsRepair, hasActiveLinks } from "./Collection";
+import { Collection, needsRepair, hasActiveLinks } from "./Collection";
+import { DestinationIcon, DestinationIconPicker } from "./DestinationIcons";
 import { Checkbox } from './components/ui/checkbox';
 import { Input } from './components/ui/input';
 import { DialogTitle } from './components/ui/dialog';
@@ -113,8 +114,8 @@ function App() {
   const [syncEnabled, setSyncEnabled] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [destDraft, setDestDraft] = useState<
-    | { mode: "add"; fixedId?: string; name: string; path: string }
-    | { mode: "edit"; id: string; name: string; path: string }
+    | { mode: "add"; fixedId?: string; name: string; path: string; icon: string | null }
+    | { mode: "edit"; id: string; name: string; path: string; icon: string | null }
     | null
   >(null);
   const [retryAction, setRetryAction] = useState<(() => Promise<void>) | null>(null);
@@ -317,11 +318,12 @@ function App() {
       ...(unmappedId ? { fixedId: unmappedId } : {}),
       name: unmappedId ?? "",
       path: "",
+      icon: null,
     });
   }
   function startEditDestination(dest: Destination) {
     setError("");
-    setDestDraft({ mode: "edit", id: dest.id, name: dest.name, path: dest.displayPath ?? dest.path });
+    setDestDraft({ mode: "edit", id: dest.id, name: dest.name, path: dest.displayPath ?? dest.path, icon: dest.icon ?? null });
   }
   async function chooseDestinationFolder() {
     const folder = await api.chooseFolder();
@@ -335,11 +337,13 @@ function App() {
           ...(destDraft.fixedId ? { id: destDraft.fixedId } : {}),
           name: destDraft.name.trim(),
           path: destDraft.path.trim(),
+          ...(destDraft.icon ? { icon: destDraft.icon } : {}),
         })
       : await api.updateDestination({
           id: destDraft.id,
           name: destDraft.name.trim(),
           path: destDraft.path.trim(),
+          icon: destDraft.icon,
         });
     setDestinations(result.destinations);
     syncSavedTargets(result.destinations);
@@ -555,7 +559,7 @@ function App() {
             {locationDraft?.skillId === detail.id && detail.contentState === "ready" ? <div className="location-editor">
               {destinations.filter(destination => destination.writable).map(destination => <label key={destination.id}>
                 <Checkbox disabled={busy} checked={locationDraft.destinationIds.includes(destination.id)} onCheckedChange={() => setLocationDraft(current => current?.skillId === detail.id ? { ...current, destinationIds: flip(current.destinationIds, destination.id) } : current)} />
-                <DestinationIcon id={destination.id} />{destination.name}
+                <DestinationIcon destination={destination} />{destination.name}
               </label>)}
               {detail.destinations.filter(id => !isConfiguredDestination(id)).map(id => <label key={id} className="location-unmapped">
                 <Checkbox disabled={busy} checked={locationDraft.destinationIds.includes(id)} onCheckedChange={() => setLocationDraft(current => current?.skillId === detail.id ? { ...current, destinationIds: flip(current.destinationIds, id) } : current)} />
@@ -567,7 +571,7 @@ function App() {
               </div>
             </div> : detail.destinations.map((id) => (
               <div className="destination-detail" key={id}>
-                <span><DestinationIcon id={id} unmapped={!isConfiguredDestination(id)} />{destinationName(id)}</span>
+                <span><DestinationIcon id={id} destination={destinations.find(d => d.id === id)} unmapped={!isConfiguredDestination(id)} />{destinationName(id)}</span>
                 <small>
                   {!isConfiguredDestination(id)
                     ? "Not configured"
@@ -605,7 +609,7 @@ function App() {
           </div>
         </aside>
       </>}
-      <AppDialog open={dialog !== null} onOpenChange={open => { if (!open && (!busy || (dialog === 'import' && !review))) closeDialog(); }} size={dialog === 'setup' ? 'xl' : 'lg'} className={`modal ${dialog === 'setup' ? 'setup-modal p-0' : dialog === 'settings' ? 'settings-modal' : ''}`} onCloseAutoFocus={event => { event.preventDefault(); const origin = focusOrigin.current; focusOrigin.current = null; requestAnimationFrame(() => { if (origin?.isConnected) origin.focus(); else document.querySelector<HTMLInputElement>('input[aria-label="Search skills"]')?.focus(); }); }}>
+      <AppDialog open={dialog !== null} onOpenChange={open => { if (!open && (!busy || (dialog === 'import' && !review))) closeDialog(); }} size={dialog === 'setup' ? 'xl' : 'lg'} className={`modal ${dialog === 'setup' ? 'setup-modal p-0' : dialog === 'settings' ? 'settings-modal max-w-[600px] w-[min(600px,calc(100vw-32px))]' : ''}`} onCloseAutoFocus={event => { event.preventDefault(); const origin = focusOrigin.current; focusOrigin.current = null; requestAnimationFrame(() => { if (origin?.isConnected) origin.focus(); else document.querySelector<HTMLInputElement>('input[aria-label="Search skills"]')?.focus(); }); }}>
             <div className="modal-heading">
               <DialogTitle id="dialog-title">
                 {dialog === "setup"
@@ -669,6 +673,13 @@ function App() {
                           />
                           <Button size="compact" type="button" disabled={busy} onClick={() => void run(chooseDestinationFolder)}>Choose folder</Button>
                         </div>
+                        <DestinationIconPicker
+                          name={destDraft.name}
+                          path={destDraft.path}
+                          icon={destDraft.icon}
+                          disabled={busy}
+                          onChange={icon => setDestDraft(current => current ? { ...current, icon } : current)}
+                        />
                       </div>
                       <div className="destination-editor-actions">
                         <Button size="compact" type="button" disabled={busy} onClick={() => { setDestDraft(null); setError(""); }}>Cancel</Button>
@@ -678,7 +689,9 @@ function App() {
                   )}
                   {destinations.map((d) => {
                     const isEditing = destDraft?.mode === "edit" && destDraft.id === d.id;
-                    const isCustomized = Boolean(d.builtIn && ((d.defaultName && d.name !== d.defaultName) || (d.defaultPath && d.path !== d.defaultPath)));
+                    const isCustomized = Boolean(
+                      d.builtIn && ((d.defaultName && d.name !== d.defaultName) || (d.defaultPath && d.path !== d.defaultPath) || Boolean(d.icon)),
+                    );
                     if (isEditing) {
                       return (
                         <form
@@ -712,6 +725,14 @@ function App() {
                               />
                               <Button size="compact" type="button" disabled={busy} onClick={() => void run(chooseDestinationFolder)}>Choose folder</Button>
                             </div>
+                            <DestinationIconPicker
+                              fixedId={d.id}
+                              name={destDraft.name}
+                              path={destDraft.path}
+                              icon={destDraft.icon}
+                              disabled={busy}
+                              onChange={icon => setDestDraft(current => current ? { ...current, icon } : current)}
+                            />
                           </div>
                           <div className="destination-editor-actions">
                             {isCustomized && (
@@ -725,7 +746,7 @@ function App() {
                     }
                     return (
                       <div className="destination-row" key={d.id}>
-                        <DestinationIcon id={d.id} />
+                        <DestinationIcon destination={d} />
                         <div className="destination-meta">
                           <strong>{d.name}</strong>
                           <code title={d.path}>{d.displayPath ?? d.path}</code>
@@ -773,6 +794,14 @@ function App() {
                             />
                             <Button size="compact" type="button" disabled={busy} onClick={() => void run(chooseDestinationFolder)}>Choose folder</Button>
                           </div>
+                          <DestinationIconPicker
+                            fixedId={id}
+                            name={destDraft.name}
+                            path={destDraft.path}
+                            icon={destDraft.icon}
+                            disabled={busy}
+                            onChange={icon => setDestDraft(current => current ? { ...current, icon } : current)}
+                          />
                         </div>
                         <div className="destination-editor-actions">
                           <Button size="compact" type="button" disabled={busy} onClick={() => { setDestDraft(null); setError(""); }}>Cancel</Button>
@@ -803,7 +832,7 @@ function App() {
                           checked={targets.includes(d.id)}
                           onCheckedChange={() => updateTargets(flip(targets, d.id))}
                         />
-                        <DestinationIcon id={d.id} />{d.name}
+                        <DestinationIcon destination={d} />{d.name}
                       </label>
                     ))}
                 </div>
@@ -1051,7 +1080,7 @@ function App() {
                               checked={targets.includes(d.id)}
                               onCheckedChange={() => updateTargets(flip(targets, d.id))}
                             />
-                            <DestinationIcon id={d.id} />{d.name}
+                            <DestinationIcon destination={d} />{d.name}
                           </label>
                         ))}
                     </div>

@@ -1,15 +1,12 @@
 # Skills Manager
 
-**Find, add, manage, and sync your AI coding skills across macOS and Windows.**
-
-Skills are folders of instructions and supporting files that coding assistants use for tasks such as reviewing code or writing docs. Skills Manager comes ready for **Claude Code, Codex, Antigravity, Pi, and OpenCode**, and lets you add or customize any local skills destination in **Settings → Destinations**.
-
-Keep one shared copy of a skill. Edit its files once, and every tool linked to it sees the change. Sync your collection automatically between machines through your own private shared directory (Syncthing, SSH/rsync, or any folder sync tool).
+Manage and sync your AI coding skills across macOS and Windows — [macOS (Apple Silicon)](https://github.com/seb-lewis/skills-manager/releases) · [Windows (x64)](https://github.com/seb-lewis/skills-manager/releases)
 
 ![Your skills in one searchable collection](docs/screenshots/collection.png)
 
 ## What you can do
 
+- **Keep one shared copy.** Skills are folders of instructions and supporting files used by coding tools such as **Claude Code, Codex, Antigravity, Pi, OpenCode**, and any custom local destination. Edit a skill once and every linked tool sees the change.
 - **Find what is installed.** See skills across your coding tools in one searchable, keyboard-first list (`⌘K`/`Ctrl+K` or `/` to search, `↑`/`↓` to move, `Space` to toggle, `Enter` to inspect, `⌘Enter`/`Ctrl+Enter` to toggle the top search result, `⌘I`/`Ctrl+I` to import).
 - **Bring your skills with you.** Import existing skill folders or add skills from GitHub and skills.sh.
 - **Control your collection.** Enable, disable, edit destinations, repair links, or delete skills individually or in bulk (`Shift+Space` / `Shift+Click` / `⌘A`/`Ctrl+A`). Disabling keeps the skill's files.
@@ -48,7 +45,10 @@ Built-in destinations are preconfigured below, and you can edit any destination'
 | `codex` | Codex | `~/.codex/skills` (or `$CODEX_HOME/skills`) |
 
 - **Safe path changes & removal:** Changing a destination's path safely moves only managed links owned by Skills Manager and rejects overlapping or occupied targets before changing disk state. Removing a custom destination removes only owned links and never deletes unrelated files.
-- **Cross-machine portability:** Custom destinations use stable IDs derived from their name (for example, `Cursor` → `cursor`). Absolute local paths stay in `~/.skills-manager/destinations.json` and are never synced. Skills assigned to a destination that is not yet configured on another machine retain that assignment without creating unapproved folders and activate automatically once you map that destination locally.
+- **Harness logos & icon picker:** Skills Manager bundles offline brand marks for 20 popular coding harnesses (**Claude Code, Codex, Gemini CLI, Antigravity, OpenCode, Pi, Cursor, GitHub Copilot, Windsurf, Cline, Roo Code, Kilo Code, Amp, Goose, Kiro, Trae, Junie, OpenHands, Devin, and Qwen Code**) while keeping a generic icon for **Shared Agents**. Names, aliases, destination IDs, and common folders match automatically, and **Settings → Destinations** includes an icon picker (with all 20 harness logos, neutral glyphs, and an **Automatic** reset) to customize any destination locally without changing its sync ID or links.
+- **Cross-machine portability:** Custom destinations use stable IDs derived from their name (for example, `Cursor` → `cursor`). Absolute local paths and icon overrides stay in `~/.skills-manager/destinations.json` and are never synced. Skills assigned to a destination that is not yet configured on another machine retain that assignment without creating unapproved folders and activate automatically once you map that destination locally.
+
+![Customize destinations and pick harness icons in Settings](docs/screenshots/destinations-picker.png)
 
 ## Fast keyboard & collection workflows
 
@@ -133,7 +133,7 @@ Run the packaged binary headlessly without opening a window:
 & ".\Skills Manager.exe" --sync-once
 ```
 
-- `--list-destinations`, `--add-destination`, `--update-destination <id>`, `--remove-destination <id>`, and `--reset-destination <id>` (with `--dest-name`, `--dest-path`, and optional `--dest-id`) manage `~/.skills-manager/destinations.json` with the same link-preservation and safety checks as the GUI.
+- `--list-destinations`, `--add-destination`, `--update-destination <id>`, `--remove-destination <id>`, and `--reset-destination <id>` (with `--dest-name`, `--dest-path`, optional `--dest-id`, and optional `--dest-icon <id|auto>`) manage `~/.skills-manager/destinations.json` with the same link-preservation and safety checks as the GUI.
 - `--setup-existing` adopts only clean, non-conflicting existing personal skills in place and leaves name conflicts, external skills, and issue-bearing folders untouched.
 - `--sync-once` runs one serialized bidirectional sync cycle (coordinated via `~/.skills-manager/sync.lock` so it is safe even while the GUI app is open) and exits `0` on clean completion or `1` if issues occurred.
 - Add `--json` for machine-readable output or `--home <path>` to target a specific home directory.

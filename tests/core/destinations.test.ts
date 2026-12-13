@@ -17,6 +17,8 @@
  * 9. Absolute local destination paths or destinations.json leaking into the shared sync directory.
  * 10. Local mapping of an unmapped destination failing to activate enabled skills immediately (without restart) or overwriting an occupied unrelated file during activation.
  * 11. Custom or edited built-in destinations failing in Setup, Import, toggles, Restore/Undo, or headless CLI.
+ * 12. Top 20 popular harness names/aliases/punctuation/IDs/folders failing auto-recognition, colliding between Antigravity and Gemini CLI, losing Shared Agents generic icon, or false-matching unrelated names/usernames.
+ * 13. Manual icon overrides failing local persistence/restart reload, automatic reset, built-in reset, invalid-icon rejection, or altering stable sync IDs, physical symlinks, or shared sync state.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,6 +30,12 @@ import { resolvePaths } from '../../src/main/paths';
 import { runSyncOnce, writeSyncConfig } from '../../src/main/sync';
 import { runHeadless } from '../../src/main/headless';
 import { destinationIdFromName, validDestinationId } from '../../src/shared/validation';
+import {
+  HARNESS_ICON_OPTIONS,
+  NEUTRAL_ICON_OPTIONS,
+  matchDestinationIcon,
+  resolveDestinationIcon,
+} from '../../src/shared/harnessIcons';
 
 async function seedSkill(folder: string, name: string, body = 'Instructions') {
   await fs.mkdir(folder, { recursive: true });
@@ -422,6 +430,153 @@ test('headless CLI supports adding, listing, updating, resetting, removing, and 
     assert.equal(removed.exitCode, 0, removed.text);
     assert.equal(removed.configuredDestinations?.some(d => d.id === 'windsurf'), false);
     await assert.rejects(fs.lstat(path.join(windsurfMoved, 'cli-skill')), { code: 'ENOENT' });
+  } finally {
+    await fs.rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('harness icon recognition covers top 20 harnesses, punctuation/aliases, folders, and Shared Agents without false matches', () => {
+  assert.equal(HARNESS_ICON_OPTIONS.length, 20);
+  assert.ok(NEUTRAL_ICON_OPTIONS.length >= 6);
+
+  const cases: Array<[Parameters<typeof matchDestinationIcon>[0], string]> = [
+    // Exact names, punctuation & aliases for all 20 popular harnesses
+    [{ name: 'Claude Code' }, 'claude-code'],
+    [{ name: 'claude.code!' }, 'claude-code'],
+    [{ name: 'OpenAI Codex' }, 'codex'],
+    [{ name: 'Gemini CLI' }, 'gemini-cli'],
+    [{ name: 'Antigravity' }, 'antigravity'],
+    [{ name: 'Open-Code' }, 'opencode'],
+    [{ name: 'Pi' }, 'pi'],
+    [{ name: 'Pi Agent' }, 'pi'],
+    [{ name: 'Cursor IDE' }, 'cursor'],
+    [{ name: 'GitHub Copilot' }, 'github-copilot'],
+    [{ name: 'gh-copilot' }, 'github-copilot'],
+    [{ name: 'Windsurf' }, 'windsurf'],
+    [{ name: 'Cline' }, 'cline'],
+    [{ name: 'Roo-Code' }, 'roo-code'],
+    [{ name: 'Kilo_Code' }, 'kilo-code'],
+    [{ name: 'Sourcegraph Amp' }, 'amp'],
+    [{ name: 'Block Goose' }, 'goose'],
+    [{ name: 'AWS Kiro' }, 'kiro'],
+    [{ name: 'Trae IDE' }, 'trae'],
+    [{ name: 'JetBrains Junie' }, 'junie'],
+    [{ name: 'OpenHands' }, 'openhands'],
+    [{ name: 'OpenDevin' }, 'openhands'],
+    [{ name: 'Devin' }, 'devin'],
+    [{ name: 'Qwen/Code' }, 'qwen-code'],
+    // Built-in stable IDs & Shared Agents preservation
+    [{ id: 'agents', name: 'Shared Agents', path: '/Users/dev/.agents/skills' }, 'agents'],
+    [{ id: 'agents', name: 'Team Shared', path: '/Users/dev/.agents/skills' }, 'agents'],
+    [{ id: 'claude', name: 'Work Tool' }, 'claude-code'],
+    [{ id: 'pi', name: 'Personal CLI' }, 'pi'],
+    [{ id: 'github-copilot' }, 'github-copilot'],
+    // Folder recognition (including Antigravity vs Gemini CLI separation)
+    [{ name: 'Work Editor', path: '~/.cursor/skills' }, 'cursor'],
+    [{ name: 'Local Harness', path: 'C:\\Users\\bob\\AppData\\Roaming\\Windsurf\\skills' }, 'windsurf'],
+    [{ name: 'Local Harness', path: '/Users/dev/.gemini/config/skills' }, 'antigravity'],
+    [{ name: 'Local Harness', path: '/Users/dev/.gemini/skills' }, 'gemini-cli'],
+    [{ name: 'Local Harness', path: '/Users/dev/.github/copilot/skills' }, 'github-copilot'],
+    // Non-false-positives (word boundaries & home username safety)
+    [{ name: 'API Tools', path: '/Users/pi/custom-tools/skills' }, 'folder'],
+    [{ name: 'Sample Harness', path: '/Users/amp/internal/skills' }, 'folder'],
+    [{ name: 'Acme Internal', path: '/Users/dev/acme/skills' }, 'folder'],
+  ];
+
+  for (const [input, expected] of cases) {
+    assert.equal(matchDestinationIcon(input), expected, `Expected ${expected} for ${JSON.stringify(input)}`);
+  }
+
+  // Manual override takes precedence and clears cleanly when omitted.
+  const manual = resolveDestinationIcon({ name: 'Acme Internal', icon: 'sparkles' });
+  assert.deepEqual(manual, { iconId: 'sparkles', isOverride: true, matchedId: 'folder' });
+  const fallback = resolveDestinationIcon({ name: 'Acme Internal', icon: 'not-a-real-icon' });
+  assert.deepEqual(fallback, { iconId: 'folder', isOverride: false, matchedId: 'folder' });
+});
+
+test('destination icon overrides persist locally, keep stable IDs and untouched links, reset cleanly, and never leak to sync', async () => {
+  const workspace = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'skills-dest-icons-')));
+  const home = path.join(workspace, 'home');
+  const syncDir = path.join(workspace, 'shared-sync');
+  const acmeDir = path.join(home, 'acme', 'skills');
+  try {
+    await Promise.all([
+      fs.mkdir(home, { recursive: true }),
+      fs.mkdir(syncDir, { recursive: true }),
+      fs.mkdir(acmeDir, { recursive: true }),
+    ]);
+    await seedSkill(path.join(acmeDir, 'acme-skill'), 'acme-skill', 'Acme instructions');
+
+    const paths = resolvePaths(home);
+    const service = createSkillsService(paths);
+    await writeSyncConfig(paths, { enabled: true, directory: syncDir, deviceId: 'icon-dev' });
+
+    // Reject invalid icon ID on add.
+    await assert.rejects(
+      service.addDestination({ name: 'Acme Internal', path: acmeDir, icon: 'bad-icon' }),
+      /valid destination icon/,
+    );
+
+    // Add custom destination with manual icon override and adopt skill.
+    const added = await service.addDestination({ name: 'Acme Internal', path: acmeDir, icon: 'sparkles' });
+    assert.equal(added.ok, true);
+    assert.equal(added.destination?.id, 'acme-internal');
+    assert.equal(added.destination?.icon, 'sparkles');
+
+    const setupPrev = await service.setupPreview();
+    assert.equal((await service.setupApply({
+      previewId: setupPrev.previewId,
+      skillIds: [setupPrev.skills[0]!.id],
+      destinations: [],
+    })).ok, true);
+
+    const linkPath = path.join(acmeDir, 'acme-skill');
+    const statBefore = await fs.lstat(linkPath);
+    assert.equal(statBefore.isSymbolicLink(), true);
+
+    // Icon-only edit preserves stable ID and does NOT recreate or touch the symlink inode/mtime!
+    const updatedIcon = await service.updateDestination({ id: 'acme-internal', icon: 'bot' });
+    assert.equal(updatedIcon.ok, true);
+    assert.equal(updatedIcon.destination?.id, 'acme-internal');
+    assert.equal(updatedIcon.destination?.icon, 'bot');
+    const statAfter = await fs.lstat(linkPath);
+    assert.equal(statAfter.ino, statBefore.ino);
+    assert.equal(statAfter.mtimeMs, statBefore.mtimeMs);
+
+    // Persists across restart (fresh resolvePaths).
+    const reloaded = resolvePaths(home);
+    assert.equal(reloaded.destinations.find(d => d.id === 'acme-internal')?.icon, 'bot');
+
+    // Built-in icon override persists and clears on resetDestination.
+    const piIcon = await service.updateDestination({ id: 'pi', icon: 'terminal' });
+    assert.equal(piIcon.ok, true);
+    assert.equal(piIcon.destination?.icon, 'terminal');
+    assert.equal(resolvePaths(home).destinations.find(d => d.id === 'pi')?.icon, 'terminal');
+    const piReset = await service.resetDestination('pi');
+    assert.equal(piReset.ok, true);
+    assert.equal(piReset.destination?.icon, undefined);
+
+    // Clearing manual override on custom destination returns to automatic.
+    const cleared = await service.updateDestination({ id: 'acme-internal', icon: null });
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.destination?.icon, undefined);
+    assert.equal(resolvePaths(home).destinations.find(d => d.id === 'acme-internal')?.icon, undefined);
+
+    // Headless CLI --dest-icon sets and resets icon override.
+    const cliSet = await runHeadless(['--update-destination', 'acme-internal', '--dest-icon', 'cpu', '--json', '--home', home]);
+    assert.equal(cliSet.exitCode, 0, cliSet.text);
+    assert.equal(cliSet.destinationMutation?.destination?.icon, 'cpu');
+    const cliReset = await runHeadless(['--update-destination', 'acme-internal', '--dest-icon', 'auto', '--json', '--home', home]);
+    assert.equal(cliReset.exitCode, 0, cliReset.text);
+    assert.equal(cliReset.destinationMutation?.destination?.icon, undefined);
+
+    // Sync state never leaks local icon overrides or destinations.json.
+    await service.updateDestination({ id: 'acme-internal', icon: 'sparkles' });
+    const syncRes = await runSyncOnce(service);
+    assert.equal(syncRes.ok, true, JSON.stringify(syncRes.issues));
+    const stateRaw = await fs.readFile(path.join(syncDir, 'devices', 'icon-dev', 'state.json'), 'utf8');
+    assert.equal(stateRaw.includes('sparkles'), false, 'Local icon override must not leak into sync state');
+    assert.equal((await fs.readdir(syncDir)).includes('destinations.json'), false);
   } finally {
     await fs.rm(workspace, { recursive: true, force: true });
   }
