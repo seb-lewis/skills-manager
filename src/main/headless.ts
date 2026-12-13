@@ -1,4 +1,4 @@
-import type { HeadlessSetupResult, SyncConfig, SyncResult } from '../shared/types';
+import type { Destination, DestinationMutationResult, HeadlessSetupResult, SyncConfig, SyncResult } from '../shared/types';
 import { resolvePaths } from './paths';
 import { createSkillsService } from './service';
 import { runSyncOnce, writeSyncConfig } from './sync';
@@ -11,6 +11,14 @@ export interface ParsedHeadlessArgs {
   setupExisting: boolean;
   syncOnce: boolean;
   configureSync: boolean;
+  listDestinations: boolean;
+  addDestination: boolean;
+  updateDestinationId?: string;
+  removeDestinationId?: string;
+  resetDestinationId?: string;
+  destId?: string;
+  destName?: string;
+  destPath?: string;
   syncDir?: string;
   intervalSeconds?: number;
   enableSync?: boolean;
@@ -25,18 +33,28 @@ export interface HeadlessOutput {
   setup?: HeadlessSetupResult;
   config?: SyncConfig;
   sync?: SyncResult;
+  configuredDestinations?: Destination[];
+  destinationMutation?: DestinationMutationResult;
 }
 
 const HEADLESS_FLAGS = new Set([
   '--sync-once',
   '--setup-existing',
   '--configure-sync',
+  '--list-destinations',
+  '--add-destination',
+  '--update-destination',
+  '--remove-destination',
+  '--reset-destination',
   '--help',
   '-h',
 ]);
 
 export function isHeadlessArgs(argv: string[]): boolean {
-  return argv.some(arg => HEADLESS_FLAGS.has(arg));
+  return argv.some(arg => HEADLESS_FLAGS.has(arg)
+    || arg.startsWith('--update-destination=')
+    || arg.startsWith('--remove-destination=')
+    || arg.startsWith('--reset-destination='));
 }
 
 export function parseHeadlessArgs(argv: string[]): ParsedHeadlessArgs {
@@ -48,6 +66,8 @@ export function parseHeadlessArgs(argv: string[]): ParsedHeadlessArgs {
     setupExisting: false,
     syncOnce: false,
     configureSync: false,
+    listDestinations: false,
+    addDestination: false,
     destinations: [],
   };
 
@@ -65,6 +85,20 @@ export function parseHeadlessArgs(argv: string[]): ParsedHeadlessArgs {
     else if (arg === '--setup-existing') { parsed.setupExisting = true; parsed.headless = true; }
     else if (arg === '--sync-once') { parsed.syncOnce = true; parsed.headless = true; }
     else if (arg === '--configure-sync') { parsed.configureSync = true; parsed.headless = true; }
+    else if (arg === '--list-destinations') { parsed.listDestinations = true; parsed.headless = true; }
+    else if (arg === '--add-destination') { parsed.addDestination = true; parsed.headless = true; }
+    else if (arg === '--update-destination') { parsed.updateDestinationId = nextValue(i, arg); parsed.headless = true; i++; }
+    else if (arg.startsWith('--update-destination=')) { parsed.updateDestinationId = arg.slice('--update-destination='.length); parsed.headless = true; }
+    else if (arg === '--remove-destination') { parsed.removeDestinationId = nextValue(i, arg); parsed.headless = true; i++; }
+    else if (arg.startsWith('--remove-destination=')) { parsed.removeDestinationId = arg.slice('--remove-destination='.length); parsed.headless = true; }
+    else if (arg === '--reset-destination') { parsed.resetDestinationId = nextValue(i, arg); parsed.headless = true; i++; }
+    else if (arg.startsWith('--reset-destination=')) { parsed.resetDestinationId = arg.slice('--reset-destination='.length); parsed.headless = true; }
+    else if (arg === '--dest-id') { parsed.destId = nextValue(i, arg); i++; }
+    else if (arg.startsWith('--dest-id=')) parsed.destId = arg.slice('--dest-id='.length);
+    else if (arg === '--dest-name') { parsed.destName = nextValue(i, arg); i++; }
+    else if (arg.startsWith('--dest-name=')) parsed.destName = arg.slice('--dest-name='.length);
+    else if (arg === '--dest-path') { parsed.destPath = nextValue(i, arg); i++; }
+    else if (arg.startsWith('--dest-path=')) parsed.destPath = arg.slice('--dest-path='.length);
     else if (arg === '--enable') parsed.enableSync = true;
     else if (arg === '--disable') parsed.enableSync = false;
     else if (arg === '--sync-dir') { parsed.syncDir = nextValue(i, arg); i++; }
@@ -96,6 +130,14 @@ const HELP_TEXT = [
   'Skills Manager headless CLI',
   '',
   'Options:',
+  '  --list-destinations        List configured local destinations',
+  '  --add-destination          Add a custom local destination (requires --dest-name and --dest-path)',
+  '  --update-destination <id>  Edit a destination label or path (with --dest-name / --dest-path)',
+  '  --remove-destination <id>  Safely remove a custom local destination',
+  '  --reset-destination <id>   Reset a built-in destination to its default label and path',
+  '    --dest-name <name>       Destination display name',
+  '    --dest-path <path>       Absolute destination skills folder path (or ~/...)',
+  '    --dest-id <id>           Optional explicit stable destination ID',
   '  --configure-sync           Write ~/.skills-manager/sync.json',
   '    --sync-dir <path>        Private shared directory synced via Syncthing or SSH',
   '    --interval <seconds>     Automatic sync interval while app is open (default: 60, 0 disables)',
@@ -186,7 +228,45 @@ export async function runHeadless(argv: string[]): Promise<HeadlessOutput> {
   let config: SyncConfig | undefined;
   let setup: HeadlessSetupResult | undefined;
   let sync: SyncResult | undefined;
+  let configuredDestinations: Destination[] | undefined;
+  let destinationMutation: DestinationMutationResult | undefined;
   let ok = true;
+
+  if (args.addDestination) {
+    if (!args.destName || !args.destPath) throw new Error('--add-destination requires --dest-name and --dest-path.');
+    destinationMutation = await service.addDestination({
+      ...(args.destId ? { id: args.destId } : {}),
+      name: args.destName,
+      path: args.destPath,
+    });
+    if (!destinationMutation.ok) ok = false;
+  }
+
+  if (args.updateDestinationId) {
+    if (args.destName === undefined && args.destPath === undefined) {
+      throw new Error('--update-destination requires --dest-name and/or --dest-path.');
+    }
+    destinationMutation = await service.updateDestination({
+      id: args.updateDestinationId,
+      ...(args.destName !== undefined ? { name: args.destName } : {}),
+      ...(args.destPath !== undefined ? { path: args.destPath } : {}),
+    });
+    if (!destinationMutation.ok) ok = false;
+  }
+
+  if (args.resetDestinationId) {
+    destinationMutation = await service.resetDestination(args.resetDestinationId);
+    if (!destinationMutation.ok) ok = false;
+  }
+
+  if (args.removeDestinationId) {
+    destinationMutation = await service.removeDestination(args.removeDestinationId);
+    if (!destinationMutation.ok) ok = false;
+  }
+
+  if (args.listDestinations) {
+    configuredDestinations = await service.destinations();
+  }
 
   if (args.configureSync) {
     const patch: Partial<SyncConfig> = {};
@@ -217,12 +297,42 @@ export async function runHeadless(argv: string[]): Promise<HeadlessOutput> {
     if (!sync.ok) ok = false;
   }
 
-  const payload = { ok, ...(config ? { config } : {}), ...(setup ? { setup } : {}), ...(sync ? { sync } : {}) };
+  const payload = {
+    ok,
+    ...(configuredDestinations ? { destinations: configuredDestinations } : {}),
+    ...(destinationMutation ? { destinationMutation } : {}),
+    ...(config ? { config } : {}),
+    ...(setup ? { setup } : {}),
+    ...(sync ? { sync } : {}),
+  };
   if (args.json) {
-    return { exitCode: ok ? 0 : 1, text: JSON.stringify(payload, null, 2), config, setup, sync };
+    return {
+      exitCode: ok ? 0 : 1,
+      text: JSON.stringify(payload, null, 2),
+      config,
+      setup,
+      sync,
+      configuredDestinations,
+      destinationMutation,
+    };
   }
 
   const lines: string[] = [];
+  if (destinationMutation) {
+    if (destinationMutation.destination) {
+      lines.push(`Destination saved: ${destinationMutation.destination.id} (${destinationMutation.destination.name}) -> ${destinationMutation.destination.path}`);
+    } else {
+      lines.push(`Destination removed: ${args.removeDestinationId}`);
+    }
+    for (const issue of destinationMutation.issues) {
+      lines.push(`  Issue: ${issue.path}: ${issue.message}`);
+    }
+  }
+  if (configuredDestinations) {
+    for (const dest of configuredDestinations) {
+      lines.push(`${dest.id}\t${dest.name}\t${dest.path}${dest.builtIn ? '' : '\t(custom)'}`);
+    }
+  }
   if (config) {
     lines.push(`Sync config written: ${paths.syncConfig} (enabled=${config.enabled}, directory=${config.directory || '(unset)'}, interval=${config.intervalSeconds}s)`);
   }
@@ -248,5 +358,5 @@ export async function runHeadless(argv: string[]): Promise<HeadlessOutput> {
       lines.push(`  Issue: ${issue.path}: ${issue.message}`);
     }
   }
-  return { exitCode: ok ? 0 : 1, text: lines.join('\n'), config, setup, sync };
+  return { exitCode: ok ? 0 : 1, text: lines.join('\n'), config, setup, sync, configuredDestinations, destinationMutation };
 }

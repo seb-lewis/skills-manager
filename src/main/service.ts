@@ -2,13 +2,24 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { parse, parseDocument, isMap } from 'yaml';
-import type { Destination, BulkAction, BulkResult, RestorePreview, RestoreResult, BrokenLink, ImportApply, ImportOrigin, Issue, OperationResult, SetupApply, SetupPreview, SkillDetail, SkillSummary, SourceRecord, StoredSkill } from '../shared/types';
+import type { Destination, DestinationInput, DestinationMutationResult, DestinationUpdateInput, BulkAction, BulkResult, RestorePreview, RestoreResult, BrokenLink, ImportApply, ImportOrigin, Issue, OperationResult, SetupApply, SetupPreview, SkillDetail, SkillSummary, SourceRecord, StoredSkill } from '../shared/types';
 import { resolvePaths, inside, pathKey, samePath, validName, skillFolderName, type RuntimePaths } from './paths';
 import { exists, scanRoots, treeHash } from './discovery';
 import { atomicJson, readCatalog } from './catalog';
 import { sameName } from '../shared/validation';
 import { finishRestore, type RestoreJournal } from './restore';
 import { createDirectoryLink, removeLink, renameWithRetry, safeChmod, sameLinkTarget, writableDirectories } from './files';
+import {
+  buildDestinationsFromConfig,
+  checkUniqueDestinationName,
+  formatDisplayPath,
+  readConfiguredSyncDirectory,
+  readDestinationsConfig,
+  resolveDestinationId,
+  saveDestinationsConfig,
+  validateDestinationName,
+  validateDestinationPath,
+} from './destinations';
 
 interface Replacement { source: string; backup: string; target: string }
 interface Journal { id: string; skills: StoredSkill[]; createdFolders: { path: string; dev?: number; ino?: number }[]; replacements: Replacement[]; links: { file: string; target: string }[]; catalogBefore: string; catalogAfter: string | null; committed: boolean }
@@ -241,7 +252,8 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
         for (const entry of active) skill.issues.push({ path: entry.file, message: 'Disabled skill has an active link.' });
       } catch (error) { skill.issues.push({ path: skill.canonicalPath, message: String(error) }); }
     }
-    if (!skill.issues.length && skill.enabled && skill.linkedDestinations.length < skill.destinations.length) skill.issues.push({ path: skill.canonicalPath, message: 'Some links are missing.' });
+    const configuredDestCount = skill.destinations.filter(id => paths.destinations.some(d => d.id === id && d.writable)).length;
+    if (!skill.issues.length && skill.enabled && skill.linkedDestinations.length < configuredDestCount) skill.issues.push({ path: skill.canonicalPath, message: 'Some links are missing.' });
     return skill;
   }
   async function list(options: { checkLinks?: boolean } = {}): Promise<SkillSummary[]> {
@@ -261,8 +273,10 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
     const root = paths.destinations.find(candidate => inside(candidate.path, file));
     if (!root) return true;
     const parts = path.relative(root.path, file).split(path.sep);
+    const claudeRoot = paths.destinations.find(d => d.id === 'claude');
+    const claudeSynced = claudeRoot ? path.join(claudeRoot.path, 'synced') : path.join(paths.home, '.claude', 'skills', 'synced');
     return parts.some(part => part.startsWith('.') || part === 'plugins' || part === 'node_modules')
-      || inside(path.join(paths.home, '.claude', 'skills', 'synced'), file);
+      || inside(claudeSynced, file);
   }
   async function checkLinkParent(file: string): Promise<void> {
     const root = paths.destinations.find(candidate => !samePath(file, candidate.path) && inside(candidate.path, file));
@@ -512,13 +526,17 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
       } else await createDirectoryLink(entry.target, entry.file);
     }
   }
-  async function setDestinationsInner(id: string, destinationIds: string[], summaries = true): Promise<OperationResult> {
-    const ids = [...new Set(destinationIds)];
-    if (ids.some(destination => !paths.destinations.some(root => root.id === destination && root.writable))) throw new Error('Invalid destination');
+  async function setDestinationsInner(id: string, destinationIds: string[], summaries = true, keepUnmapped = true): Promise<OperationResult> {
     await recover();
     const items = await readCatalog(paths.catalog);
     const skill = items.find(item => item.id === id);
     if (!skill) throw new Error('Skill not found');
+    const existingUnmapped = skill.destinations.filter(destId => !paths.destinations.some(root => root.id === destId));
+    const requestedIds = [...new Set(destinationIds)];
+    if (requestedIds.some(destination => !paths.destinations.some(root => root.id === destination && root.writable) && !existingUnmapped.includes(destination))) {
+      throw new Error('Invalid destination');
+    }
+    const ids = keepUnmapped ? [...new Set([...requestedIds, ...existingUnmapped])] : requestedIds;
     await canonical(skill);
     const journal: DestinationJournal = { kind: 'destinations', id: randomUUID(), skillId: skill.id, links: [], removedLinks: [], catalogBefore: JSON.stringify(items), catalogAfter: null, committed: false };
     const record = path.join(paths.operations, `${journal.id}.json`);
@@ -526,7 +544,7 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
     try {
       await checkRoots();
       const chosen = paths.destinations.filter(root => ids.includes(root.id));
-      if (skill.enabled && ids.length) await verifyCanonical(skill);
+      if (skill.enabled && chosen.length) await verifyCanonical(skill);
       for (const root of chosen) for (const file of destinationFiles(skill, root)) {
         await checkLinkParent(file);
         if (await exists(file) && !await owned(file, skill.canonicalPath)) throw new Error(`Destination is occupied: ${file}`);
@@ -569,8 +587,8 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
     }
     return { ok: issues.length === 0, issues, skills: summaries ? await list() : [] };
   }
-  async function setDestinations(id: string, destinationIds: string[]): Promise<OperationResult> {
-    return serial(() => setDestinationsInner(id, destinationIds, true));
+  async function setDestinations(id: string, destinationIds: string[], options?: { keepUnmapped?: boolean }): Promise<OperationResult> {
+    return serial(() => setDestinationsInner(id, destinationIds, true, options?.keepUnmapped ?? true));
   }
   async function changeInner(id: string, action: Exclude<BulkAction, 'keep'>, summaries = true): Promise<OperationResult> {
     await recover();
@@ -580,15 +598,16 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
     await canonical(skill);
     const issues: Issue[] = [];
     if (action === 'enable') {
-      if (!skill.destinations.length) return { ok: false, issues: [{ path: skill.canonicalPath, message: 'Choose a location first.' }], skills: summaries ? await list() : [] };
+      const mappedRoots = skill.destinations
+        .map(destination => paths.destinations.find(d => d.id === destination && d.writable))
+        .filter((root): root is Destination => Boolean(root));
+      if (!mappedRoots.length) return { ok: false, issues: [{ path: skill.canonicalPath, message: 'Choose a location first.' }], skills: summaries ? await list() : [] };
       try { await verifyCanonical(skill); } catch (error) { return { ok: false, issues: (await contentFailure(skill, error)).issues, skills: summaries ? await list() : [] }; }
       skill.enabled = true;
-      for (const destination of skill.destinations) {
-        const root = paths.destinations.find(d => d.id === destination);
+      for (const root of mappedRoots) {
         try {
-          if (!root?.writable) throw new Error('Unknown destination');
           for (const file of destinationFiles(skill, root)) await link(file, skill.canonicalPath);
-        } catch (error) { issues.push({ path: root?.path ?? destination, message: String(error) }); }
+        } catch (error) { issues.push({ path: root.path, message: String(error) }); }
       }
     } else {
       try {
@@ -1067,7 +1086,8 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
         }
         await atomicJson(record, journal);
         for (const skill of touched.values()) for (const id of skill.destinations) {
-          const root = paths.destinations.find(d => d.id === id && d.writable); if (!root) throw new Error(`Invalid destination: ${id}`);
+          const root = paths.destinations.find(d => d.id === id && d.writable);
+          if (!root) continue;
           for (const file of destinationFiles(skill, root)) {
             if (await exists(file) && !await owned(file, skill.canonicalPath)) throw new Error(`Destination is occupied: ${file}`);
             if (!skill.enabled) continue;
@@ -1185,6 +1205,319 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
     });
   }
 
+  async function checkPlannedLinkParent(rootPath: string, file: string, destId: string): Promise<void> {
+    const rel = path.relative(rootPath, file);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`Link parent leaves its skill root: ${file}`);
+    const parts = rel.split(path.sep);
+    if (parts.some(part => part.startsWith('.') || part === 'plugins' || part === 'node_modules') || (destId === 'claude' && parts[0] === 'synced')) {
+      throw new Error(`Link parent uses a reserved path: ${file}`);
+    }
+    const realRoot = await exists(rootPath) ? await fs.realpath(rootPath) : await physicalEntry(rootPath);
+    const parent = path.dirname(file);
+    const realParent = samePath(parent, rootPath)
+      ? realRoot
+      : (await exists(parent) ? await fs.realpath(parent) : await physicalEntry(parent));
+    const parentParts = path.relative(realRoot, realParent).split(path.sep);
+    if (!inside(realRoot, realParent) || parentParts.some(part => part.startsWith('.') || part === 'plugins' || part === 'node_modules') || (destId === 'claude' && parentParts[0] === 'synced')) {
+      throw new Error(`Link parent leaves its personal skill root: ${file}`);
+    }
+    for (let folder = realParent; !samePath(folder, realRoot); folder = path.dirname(folder)) {
+      if (await exists(path.join(folder, 'SKILL.md'))) throw new Error(`Location is inside another skill: ${file}`);
+      const next = path.dirname(folder);
+      if (samePath(next, folder)) break;
+    }
+  }
+
+  function applyDestinationsInMemory(next: Destination[]): void {
+    paths.destinations.splice(0, paths.destinations.length, ...next);
+    rootTargets.clear();
+    previews.clear();
+    restorePreviews.clear();
+  }
+
+  async function reloadDestinationsInner(): Promise<Destination[]> {
+    if (!paths.destinationsConfig || !paths.builtInDestinations) return [...paths.destinations];
+    const config = await readDestinationsConfig(paths.destinationsConfig);
+    const syncDir = await readConfiguredSyncDirectory(paths.syncConfig);
+    const next = buildDestinationsFromConfig(config, paths.builtInDestinations, paths.home, paths.store, syncDir);
+    const changed = next.length !== paths.destinations.length
+      || next.some((item, index) => {
+        const current = paths.destinations[index];
+        return !current || current.id !== item.id || current.name !== item.name || !samePath(current.path, item.path);
+      });
+    if (changed) applyDestinationsInMemory(next);
+    return [...paths.destinations];
+  }
+
+  async function addDestination(input: DestinationInput): Promise<DestinationMutationResult> {
+    return serial(async () => {
+      await recover();
+      const name = validateDestinationName(input.name);
+      const id = resolveDestinationId(name, input.id);
+      if (paths.destinations.some(d => d.id === id)) {
+        throw new Error(`A destination with ID "${id}" already exists.`);
+      }
+      checkUniqueDestinationName(paths.destinations, name);
+      const resolvedPath = await validateDestinationPath(input.path, paths);
+      const destination: Destination = {
+        id,
+        name,
+        path: resolvedPath,
+        displayPath: formatDisplayPath(resolvedPath, paths.home),
+        writable: true,
+        availableTo: [name],
+        builtIn: false,
+      };
+      const nextDestinations = [...paths.destinations, destination];
+      await saveDestinationsConfig(paths, nextDestinations);
+      applyDestinationsInMemory(nextDestinations);
+
+      // Activate any previously unmapped assignments on enabled skills without ever overwriting unrelated files.
+      const catalog = await readCatalog(paths.catalog);
+      const issues: Issue[] = [];
+      for (const skill of catalog) {
+        if (!skill.enabled || !skill.destinations.includes(destination.id)) continue;
+        try {
+          await verifyCanonical(skill);
+        } catch {
+          continue;
+        }
+        for (const file of destinationFiles(skill, destination)) {
+          try {
+            if (await exists(file)) {
+              if (await owned(file, skill.canonicalPath)) continue;
+              issues.push({ path: file, message: `Skipped linking ${skill.name}: destination is occupied by an unrelated entry.` });
+              continue;
+            }
+            await link(file, skill.canonicalPath);
+          } catch (error) {
+            issues.push({ path: file, message: String(error) });
+          }
+        }
+      }
+      return {
+        ok: issues.length === 0,
+        destination,
+        destinations: [...paths.destinations],
+        skills: await list(),
+        issues,
+      };
+    });
+  }
+
+  async function updateDestinationInner(input: DestinationUpdateInput): Promise<DestinationMutationResult> {
+    await recover();
+    const existing = paths.destinations.find(d => d.id === input.id);
+    if (!existing) throw new Error('Destination not found.');
+    const nextName = input.name !== undefined ? validateDestinationName(input.name) : existing.name;
+    checkUniqueDestinationName(paths.destinations, nextName, existing.id);
+    const nextPath = input.path !== undefined
+      ? await validateDestinationPath(input.path, paths, { excludeId: existing.id })
+      : existing.path;
+    const pathChanged = !samePath(existing.path, nextPath);
+
+    if (!pathChanged) {
+      const updated: Destination = {
+        ...existing,
+        name: nextName,
+        availableTo: existing.builtIn ? existing.availableTo : [nextName],
+      };
+      const nextDestinations = paths.destinations.map(d => d.id === existing.id ? updated : d);
+      await saveDestinationsConfig(paths, nextDestinations);
+      applyDestinationsInMemory(nextDestinations);
+      return {
+        ok: true,
+        destination: updated,
+        destinations: [...paths.destinations],
+        skills: await list(),
+        issues: [],
+      };
+    }
+
+    // Preflight: inspect all owned links in the old root before modifying anything on disk.
+    const catalog = await readCatalog(paths.catalog);
+    const moves: { skill: StoredSkill; oldFile: string; oldTarget: string; newFile: string; samePhysical: boolean }[] = [];
+    if (await exists(existing.path)) {
+      await checkRoots([existing]);
+      const linkIndex = await scanDestinationLinks([existing]);
+      const plannedTargets = new Set<string>();
+      for (const skill of catalog) {
+        await canonical(skill);
+        const links = await ownedLinks(skill, [existing], linkIndex);
+        if (!links.length) continue;
+        if (!skill.enabled) {
+          throw new Error(`Remove active links for "${skill.name}" before changing ${existing.name}'s path.`);
+        }
+        for (const entry of links) {
+          const rel = path.relative(existing.path, entry.file);
+          if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+            throw new Error(`Cannot safely move link outside ${existing.name}: ${entry.file}`);
+          }
+          const newFile = path.join(nextPath, rel);
+          await checkPlannedLinkParent(nextPath, newFile, existing.id);
+          const oldPhysical = await physicalEntry(entry.file);
+          const newPhysical = await physicalEntry(newFile);
+          const samePhysical = samePath(oldPhysical, newPhysical);
+          const targetKey = pathKey(newPhysical);
+          if (plannedTargets.has(targetKey)) {
+            throw new Error(`Two links would overlap at ${newFile}.`);
+          }
+          plannedTargets.add(targetKey);
+          if (!samePhysical && await exists(newFile) && !await owned(newFile, skill.canonicalPath)) {
+            throw new Error(`Cannot move "${skill.name}": ${newFile} already exists.`);
+          }
+          moves.push({ skill, oldFile: entry.file, oldTarget: entry.target, newFile, samePhysical });
+        }
+      }
+    }
+
+    const updated: Destination = {
+      ...existing,
+      name: nextName,
+      path: nextPath,
+      displayPath: formatDisplayPath(nextPath, paths.home),
+      availableTo: existing.builtIn ? existing.availableTo : [nextName],
+    };
+    const nextDestinations = paths.destinations.map(d => d.id === existing.id ? updated : d);
+    const createdNew: { file: string; target: string }[] = [];
+    const removedOld: { file: string; target: string }[] = [];
+    const catalogBefore = JSON.stringify(catalog);
+    let catalogChanged = false;
+    let configSaved = false;
+
+    try {
+      for (const move of moves) {
+        if (move.samePhysical) continue;
+        if (!await exists(move.newFile)) {
+          await fs.mkdir(path.dirname(move.newFile), { recursive: true });
+          await checkPlannedLinkParent(nextPath, move.newFile, existing.id);
+          if (await exists(move.newFile)) {
+            if (!await owned(move.newFile, move.skill.canonicalPath)) {
+              throw new Error(`Cannot move "${move.skill.name}": ${move.newFile} already exists.`);
+            }
+          } else {
+            await createDirectoryLink(move.skill.canonicalPath, move.newFile);
+            if (!await owned(move.newFile, move.skill.canonicalPath)) {
+              throw new Error(`Link verification failed: ${move.newFile}`);
+            }
+            createdNew.push({ file: move.newFile, target: move.skill.canonicalPath });
+          }
+        }
+      }
+
+      for (const move of moves) {
+        if (move.samePhysical || !await exists(move.oldFile)) continue;
+        const stat = await fs.lstat(move.oldFile);
+        if (!stat.isSymbolicLink() || !sameLinkTarget(await fs.readlink(move.oldFile), move.oldTarget)) {
+          throw new Error(`Link changed: ${move.oldFile}`);
+        }
+        await removeLink(move.oldFile);
+        removedOld.push({ file: move.oldFile, target: move.oldTarget });
+      }
+
+      for (const skill of catalog) {
+        for (const src of skill.sources) {
+          if (src.replaced && !samePath(src.path, existing.path) && inside(existing.path, src.path)) {
+            src.path = path.join(nextPath, path.relative(existing.path, src.path));
+            catalogChanged = true;
+          }
+        }
+      }
+
+      await saveDestinationsConfig(paths, nextDestinations);
+      configSaved = true;
+      if (catalogChanged) await atomicJson(paths.catalog, catalog);
+      applyDestinationsInMemory(nextDestinations);
+    } catch (error) {
+      if (configSaved) {
+        await saveDestinationsConfig(paths, paths.destinations).catch(() => undefined);
+      }
+      if (catalogChanged) {
+        await atomicJson(paths.catalog, JSON.parse(catalogBefore)).catch(() => undefined);
+      }
+      for (const old of [...removedOld].reverse()) {
+        try {
+          if (!await exists(old.file)) await createDirectoryLink(old.target, old.file);
+        } catch { /* best-effort rollback */ }
+      }
+      for (const created of [...createdNew].reverse()) {
+        try {
+          if (await owned(created.file, created.target)) await removeLink(created.file);
+        } catch { /* best-effort rollback */ }
+      }
+      throw error;
+    }
+
+    return {
+      ok: true,
+      destination: updated,
+      destinations: [...paths.destinations],
+      skills: await list(),
+      issues: [],
+    };
+  }
+
+  async function updateDestination(input: DestinationUpdateInput): Promise<DestinationMutationResult> {
+    return serial(() => updateDestinationInner(input));
+  }
+
+  async function resetDestination(id: string): Promise<DestinationMutationResult> {
+    return serial(async () => {
+      const base = paths.builtInDestinations.find(d => d.id === id);
+      if (!base) throw new Error('Only built-in destinations can be reset.');
+      return updateDestinationInner({ id, name: base.name, path: base.path });
+    });
+  }
+
+  async function removeDestination(id: string): Promise<DestinationMutationResult> {
+    return serial(async () => {
+      await recover();
+      const target = paths.destinations.find(d => d.id === id);
+      if (!target) throw new Error('Destination not found.');
+      if (target.builtIn) throw new Error('Built-in destinations cannot be removed.');
+
+      const catalog = await readCatalog(paths.catalog);
+      const removedLinks: { file: string; target: string }[] = [];
+      try {
+        if (await exists(target.path)) {
+          await checkRoots([target]);
+          const linkIndex = await scanDestinationLinks([target]);
+          for (const skill of catalog) {
+            await canonical(skill);
+            for (const entry of await ownedLinks(skill, [target], linkIndex)) {
+              await checkLinkParent(entry.file);
+              if (!await exists(entry.file)) continue;
+              const stat = await fs.lstat(entry.file);
+              if (!stat.isSymbolicLink() || !sameLinkTarget(await fs.readlink(entry.file), entry.target)) {
+                throw new Error(`Link changed: ${entry.file}`);
+              }
+              await removeLink(entry.file);
+              linkIndex.removeFile(entry.file);
+              removedLinks.push(entry);
+            }
+          }
+        }
+        const nextDestinations = paths.destinations.filter(d => d.id !== id);
+        await saveDestinationsConfig(paths, nextDestinations);
+        applyDestinationsInMemory(nextDestinations);
+      } catch (error) {
+        for (const entry of [...removedLinks].reverse()) {
+          try {
+            if (!await exists(entry.file)) await createDirectoryLink(entry.target, entry.file);
+          } catch { /* best-effort rollback */ }
+        }
+        throw error;
+      }
+
+      return {
+        ok: true,
+        destinations: [...paths.destinations],
+        skills: await list(),
+        issues: [],
+      };
+    });
+  }
+
   const transaction: SkillsTransaction = {
     paths,
     recover,
@@ -1211,13 +1544,18 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
   return {
     paths,
     withTransaction: <T>(work: (tx: SkillsTransaction) => Promise<T>): Promise<T> => serial(() => work(transaction)),
+    destinations: () => serial(() => reloadDestinationsInner()),
+    addDestination,
+    updateDestination,
+    removeDestination,
+    resetDestination,
     bulk,
     restorePreview,
     restoreApply,
     acceptChanges,
     scan: () => scanRoots(paths),
     list: () => list(),
-    rescan: () => list(),
+    rescan: () => serial(async () => { await reloadDestinationsInner(); return list(); }),
     setupPreview: (signal?: AbortSignal) => preview(undefined, undefined, signal),
     setupApply: apply,
     fixBrokenLinks,

@@ -7,7 +7,7 @@ import { MotionConfig } from 'motion/react';
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Markdown from "react-markdown";
-import { X, FolderOpen, ArrowUpRight } from "lucide-react";
+import { X, FolderOpen, ArrowUpRight, Plus } from "lucide-react";
 import type {
   BulkAction,
   RestorePreview,
@@ -112,6 +112,11 @@ function App() {
   const [syncDirectory, setSyncDirectory] = useState("");
   const [syncEnabled, setSyncEnabled] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [destDraft, setDestDraft] = useState<
+    | { mode: "add"; fixedId?: string; name: string; path: string }
+    | { mode: "edit"; id: string; name: string; path: string }
+    | null
+  >(null);
   const [retryAction, setRetryAction] = useState<(() => Promise<void>) | null>(null);
   const focusOrigin = useRef<HTMLElement | null>(null);
   const api = window.skillsManager;
@@ -154,18 +159,29 @@ function App() {
       await action();
     }, action);
   }
+  function syncSavedTargets(nextDestinations: Destination[]) {
+    const writableIds = new Set(nextDestinations.filter(d => d.writable).map(d => d.id));
+    setTargets(current => {
+      const pruned = current.filter(id => writableIds.has(id));
+      const resolved = pruned.length ? pruned : nextDestinations.filter(d => d.writable).slice(0, 1).map(d => d.id);
+      if (resolved.length !== current.length || resolved.some((id, idx) => current[idx] !== id)) {
+        try { localStorage.setItem(targetStorageKey, JSON.stringify(resolved)); } catch { /* ignore */ }
+      }
+      return resolved;
+    });
+  }
   useEffect(() => {
     void run(async () => {
       await refresh();
       setLoaded(true);
       void api.syncStatus().then(setSyncStatus).catch(cause => setError(String(cause)));
-      const scan = await api.scan();
-      setDestinations(scan.destinations);
-      const defaultTargets = scan.destinations.filter((d) => d.writable).slice(0, 1).map((d) => d.id);
+      const configured = await api.destinations();
+      setDestinations(configured);
+      const defaultTargets = configured.filter((d) => d.writable).slice(0, 1).map((d) => d.id);
       let savedTargets: string[] = [];
       try {
         const saved: unknown = JSON.parse(localStorage.getItem(targetStorageKey) ?? "null");
-        if (Array.isArray(saved)) savedTargets = saved.filter((id): id is string => typeof id === "string" && scan.destinations.some((d) => d.writable && d.id === id));
+        if (Array.isArray(saved)) savedTargets = saved.filter((id): id is string => typeof id === "string" && configured.some((d) => d.writable && d.id === id));
       } catch {
         savedTargets = [];
       }
@@ -173,6 +189,7 @@ function App() {
     });
     const focus = () => {
       void api.list().then(setSkills).catch((cause) => setError(String(cause)));
+      void api.destinations().then(next => { setDestinations(next); syncSavedTargets(next); }).catch(cause => setError(String(cause)));
       void api.syncStatus().then(setSyncStatus).catch(cause => setError(String(cause)));
     };
     const unsubscribeSync = api.onSkillsChanged(focus);
@@ -205,7 +222,7 @@ function App() {
   }
   function closeDialog() {
     if (dialog === 'import') { importAttempt.current++; void api.cancelImport(); }
-    setDialog(null); setReview(null); setError(""); setRetryAction(null);
+    setDialog(null); setReview(null); setDestDraft(null); setError(""); setRetryAction(null);
   }
   async function previewImport(input: string) {
     const attempt = ++importAttempt.current;
@@ -282,13 +299,75 @@ function App() {
   async function openSettings(origin?: HTMLElement) {
     rememberFocus(origin);
     setDialog("settings");
+    setDestDraft(null);
     setError("");
     await run(async () => {
-      const status = await api.syncStatus();
+      const [status, configured] = await Promise.all([api.syncStatus(), api.destinations()]);
       setSyncStatus(status);
       setSyncDirectory(status.config.directory);
       setSyncEnabled(status.config.enabled);
+      setDestinations(configured);
+      syncSavedTargets(configured);
     });
+  }
+  function startAddDestination(unmappedId?: string) {
+    setError("");
+    setDestDraft({
+      mode: "add",
+      ...(unmappedId ? { fixedId: unmappedId } : {}),
+      name: unmappedId ?? "",
+      path: "",
+    });
+  }
+  function startEditDestination(dest: Destination) {
+    setError("");
+    setDestDraft({ mode: "edit", id: dest.id, name: dest.name, path: dest.displayPath ?? dest.path });
+  }
+  async function chooseDestinationFolder() {
+    const folder = await api.chooseFolder();
+    if (!folder) return;
+    setDestDraft(current => current ? { ...current, path: folder } : current);
+  }
+  async function submitDestinationDraft() {
+    if (!destDraft) return;
+    const result = destDraft.mode === "add"
+      ? await api.addDestination({
+          ...(destDraft.fixedId ? { id: destDraft.fixedId } : {}),
+          name: destDraft.name.trim(),
+          path: destDraft.path.trim(),
+        })
+      : await api.updateDestination({
+          id: destDraft.id,
+          name: destDraft.name.trim(),
+          path: destDraft.path.trim(),
+        });
+    setDestinations(result.destinations);
+    syncSavedTargets(result.destinations);
+    setSkills(result.skills);
+    setDestDraft(null);
+    if (!result.ok) {
+      throw new Error(result.issues.map(issue => `${issue.path}: ${issue.message.replace(/^Error:\s*/, '')}`).join('\n') || 'Destination updated with issues.');
+    }
+  }
+  async function handleRemoveDestination(id: string) {
+    const result = await api.removeDestination(id);
+    setDestinations(result.destinations);
+    syncSavedTargets(result.destinations);
+    setSkills(result.skills);
+    setDestDraft(current => current?.mode === "edit" && current.id === id ? null : current);
+    if (!result.ok) {
+      throw new Error(result.issues.map(issue => issue.message).join('\n') || 'Could not remove destination.');
+    }
+  }
+  async function handleResetDestination(id: string) {
+    const result = await api.resetDestination(id);
+    setDestinations(result.destinations);
+    syncSavedTargets(result.destinations);
+    setSkills(result.skills);
+    setDestDraft(null);
+    if (!result.ok) {
+      throw new Error(result.issues.map(issue => issue.message).join('\n') || 'Could not reset destination.');
+    }
   }
   async function saveSyncConfig(nextEnabled = syncEnabled, nextDirectory = syncDirectory) {
     const status = await api.syncConfigure({ enabled: nextEnabled, directory: nextDirectory.trim() });
@@ -338,7 +417,7 @@ function App() {
       await run(async () => {
         const next = await api.detail(skill.id);
         setDetail(next);
-        if (next.contentState === "ready") setLocationDraft({ skillId: next.id, destinationIds: next.destinations.filter(id => destinations.some(destination => destination.id === id && destination.writable)) });
+        if (next.contentState === "ready") setLocationDraft({ skillId: next.id, destinationIds: next.destinations });
       }, () => toggle(skill, repair), skill.id);
       return;
     }
@@ -361,7 +440,7 @@ function App() {
   async function saveLocations() {
     if (!locationDraft || detail?.id !== locationDraft.skillId || detail.contentState !== "ready") return;
     const draft = locationDraft;
-    const result = await api.setDestinations(draft.skillId, draft.destinationIds);
+    const result = await api.setDestinations(draft.skillId, draft.destinationIds, { keepUnmapped: false });
     setSkills(result.skills);
     if (!result.ok) throw new Error(result.issues.map(issue => `${issue.path}: ${issue.message.replace(/^Error:\s*/, '')}`).join("\n") || "Location changes failed.");
     setLocationDraft(current => current?.skillId === draft.skillId ? null : current);
@@ -409,8 +488,13 @@ function App() {
       setLocationDraft(edit && next.contentState === 'ready' ? { skillId: next.id, destinationIds: next.destinations } : null);
     } catch (cause) { if (request === detailRequest.current) setError(String(cause)); }
   }
+  const isConfiguredDestination = (id: string) =>
+    destinations.some((d) => d.id === id && d.writable);
   const destinationName = (id: string) =>
     destinations.find((d) => d.id === id)?.name ?? id;
+  const unmappedDestinationIds = [...new Set(
+    skills.flatMap(skill => skill.destinations).filter(id => !destinations.some(d => d.id === id)),
+  )].sort();
   const flip = (values: string[], id: string) =>
     values.includes(id)
       ? values.filter((value) => value !== id)
@@ -466,12 +550,16 @@ function App() {
             </div>}
             {(detail.destinations.length > 0 || detail.contentState === "ready") && <div className="locations-heading">
               <h3>Destinations</h3>
-              {detail.contentState === "ready" && locationDraft?.skillId !== detail.id && <Button disabled={busy} onClick={() => setLocationDraft({ skillId: detail.id, destinationIds: detail.destinations.filter(id => destinations.some(destination => destination.id === id && destination.writable)) })}>Edit locations</Button>}
+              {detail.contentState === "ready" && locationDraft?.skillId !== detail.id && <Button disabled={busy} onClick={() => setLocationDraft({ skillId: detail.id, destinationIds: detail.destinations })}>Edit locations</Button>}
             </div>}
             {locationDraft?.skillId === detail.id && detail.contentState === "ready" ? <div className="location-editor">
               {destinations.filter(destination => destination.writable).map(destination => <label key={destination.id}>
                 <Checkbox disabled={busy} checked={locationDraft.destinationIds.includes(destination.id)} onCheckedChange={() => setLocationDraft(current => current?.skillId === detail.id ? { ...current, destinationIds: flip(current.destinationIds, destination.id) } : current)} />
                 <DestinationIcon id={destination.id} />{destination.name}
+              </label>)}
+              {detail.destinations.filter(id => !isConfiguredDestination(id)).map(id => <label key={id} className="location-unmapped">
+                <Checkbox disabled={busy} checked={locationDraft.destinationIds.includes(id)} onCheckedChange={() => setLocationDraft(current => current?.skillId === detail.id ? { ...current, destinationIds: flip(current.destinationIds, id) } : current)} />
+                <DestinationIcon id={id} unmapped />{id}<small>Not configured</small>
               </label>)}
               <div className="location-actions">
                 <Button disabled={busy} onClick={() => setLocationDraft(null)}>Cancel</Button>
@@ -479,11 +567,13 @@ function App() {
               </div>
             </div> : detail.destinations.map((id) => (
               <div className="destination-detail" key={id}>
-                <span><DestinationIcon id={id} />{destinationName(id)}</span>
+                <span><DestinationIcon id={id} unmapped={!isConfiguredDestination(id)} />{destinationName(id)}</span>
                 <small>
-                  {detail.linkedDestinations.includes(id)
-                    ? "Linked"
-                    : "Not linked"}
+                  {!isConfiguredDestination(id)
+                    ? "Not configured"
+                    : detail.linkedDestinations.includes(id)
+                      ? "Linked"
+                      : "Not linked"}
                 </small>
               </div>
             ))}
@@ -515,7 +605,7 @@ function App() {
           </div>
         </aside>
       </>}
-      <AppDialog open={dialog !== null} onOpenChange={open => { if (!open && (!busy || (dialog === 'import' && !review))) closeDialog(); }} size={dialog === 'setup' ? 'xl' : 'lg'} className={`modal ${dialog === 'setup' ? 'setup-modal p-0' : ''}`} onCloseAutoFocus={event => { event.preventDefault(); const origin = focusOrigin.current; focusOrigin.current = null; requestAnimationFrame(() => { if (origin?.isConnected) origin.focus(); else document.querySelector<HTMLInputElement>('input[aria-label="Search skills"]')?.focus(); }); }}>
+      <AppDialog open={dialog !== null} onOpenChange={open => { if (!open && (!busy || (dialog === 'import' && !review))) closeDialog(); }} size={dialog === 'setup' ? 'xl' : 'lg'} className={`modal ${dialog === 'setup' ? 'setup-modal p-0' : dialog === 'settings' ? 'settings-modal' : ''}`} onCloseAutoFocus={event => { event.preventDefault(); const origin = focusOrigin.current; focusOrigin.current = null; requestAnimationFrame(() => { if (origin?.isConnected) origin.focus(); else document.querySelector<HTMLInputElement>('input[aria-label="Search skills"]')?.focus(); }); }}>
             <div className="modal-heading">
               <DialogTitle id="dialog-title">
                 {dialog === "setup"
@@ -539,6 +629,170 @@ function App() {
               <div className="modal-actions"><Button disabled={busy} onClick={closeDialog}>Cancel</Button><Button variant="destructive" disabled={busy || !chosen.length} onClick={() => void run(() => bulkAction('delete'))}>{busy ? 'Deleting…' : `Delete ${chosen.length} ${chosen.length === 1 ? 'skill' : 'skills'}`}</Button></div>
             </> : dialog === "settings" ? (
               <>
+                <div className="settings-section-heading">
+                  <h3>Destinations</h3>
+                  <Button size="compact" disabled={busy || syncing} onClick={() => startAddDestination()}>
+                    <Plus size={14} />Add destination
+                  </Button>
+                </div>
+                <div className="destination-list">
+                  {destDraft?.mode === "add" && !destDraft.fixedId && (
+                    <form
+                      className="destination-editor"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void run(submitDestinationDraft);
+                      }}
+                    >
+                      <div className="destination-editor-fields">
+                        <label className="field-label" htmlFor="dest-add-name">Name</label>
+                        <Input
+                          id="dest-add-name"
+                          size="compact"
+                          aria-label="Destination name"
+                          disabled={busy}
+                          autoFocus
+                          placeholder="Cursor"
+                          value={destDraft.name}
+                          onChange={event => setDestDraft(current => current ? { ...current, name: event.target.value } : current)}
+                        />
+                        <label className="field-label" htmlFor="dest-add-path">Folder</label>
+                        <div className="sync-folder-row">
+                          <Input
+                            id="dest-add-path"
+                            size="compact"
+                            aria-label="Destination folder"
+                            disabled={busy}
+                            placeholder={isWindows ? "C:\\Users\\you\\.cursor\\skills" : "/Users/you/.cursor/skills"}
+                            value={destDraft.path}
+                            onChange={event => setDestDraft(current => current ? { ...current, path: event.target.value } : current)}
+                          />
+                          <Button size="compact" type="button" disabled={busy} onClick={() => void run(chooseDestinationFolder)}>Choose folder</Button>
+                        </div>
+                      </div>
+                      <div className="destination-editor-actions">
+                        <Button size="compact" type="button" disabled={busy} onClick={() => { setDestDraft(null); setError(""); }}>Cancel</Button>
+                        <Button size="compact" type="submit" variant="secondary" disabled={busy || !destDraft.name.trim() || !destDraft.path.trim()}>Add</Button>
+                      </div>
+                    </form>
+                  )}
+                  {destinations.map((d) => {
+                    const isEditing = destDraft?.mode === "edit" && destDraft.id === d.id;
+                    const isCustomized = Boolean(d.builtIn && ((d.defaultName && d.name !== d.defaultName) || (d.defaultPath && d.path !== d.defaultPath)));
+                    if (isEditing) {
+                      return (
+                        <form
+                          key={d.id}
+                          className="destination-editor"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            void run(submitDestinationDraft);
+                          }}
+                        >
+                          <div className="destination-editor-fields">
+                            <label className="field-label" htmlFor="dest-edit-name">Name</label>
+                            <Input
+                              id="dest-edit-name"
+                              size="compact"
+                              aria-label="Destination name"
+                              disabled={busy}
+                              autoFocus
+                              value={destDraft.name}
+                              onChange={event => setDestDraft(current => current ? { ...current, name: event.target.value } : current)}
+                            />
+                            <label className="field-label" htmlFor="dest-edit-path">Folder</label>
+                            <div className="sync-folder-row">
+                              <Input
+                                id="dest-edit-path"
+                                size="compact"
+                                aria-label="Destination folder"
+                                disabled={busy}
+                                value={destDraft.path}
+                                onChange={event => setDestDraft(current => current ? { ...current, path: event.target.value } : current)}
+                              />
+                              <Button size="compact" type="button" disabled={busy} onClick={() => void run(chooseDestinationFolder)}>Choose folder</Button>
+                            </div>
+                          </div>
+                          <div className="destination-editor-actions">
+                            {isCustomized && (
+                              <Button size="compact" type="button" variant="ghost" disabled={busy} onClick={() => void run(() => handleResetDestination(d.id))}>Reset</Button>
+                            )}
+                            <Button size="compact" type="button" disabled={busy} onClick={() => { setDestDraft(null); setError(""); }}>Cancel</Button>
+                            <Button size="compact" type="submit" variant="secondary" disabled={busy || !destDraft.name.trim() || !destDraft.path.trim()}>Save</Button>
+                          </div>
+                        </form>
+                      );
+                    }
+                    return (
+                      <div className="destination-row" key={d.id}>
+                        <DestinationIcon id={d.id} />
+                        <div className="destination-meta">
+                          <strong>{d.name}</strong>
+                          <code title={d.path}>{d.displayPath ?? d.path}</code>
+                        </div>
+                        <div className="destination-row-actions">
+                          <Button size="compact" variant="ghost" disabled={busy || syncing} aria-label={`Edit ${d.name}`} onClick={() => startEditDestination(d)}>Edit</Button>
+                          {!d.builtIn && (
+                            <Button size="compact" variant="ghost" className="danger-text text-red-400" disabled={busy || syncing} aria-label={`Remove ${d.name}`} onClick={() => void run(() => handleRemoveDestination(d.id))}>Remove</Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {unmappedDestinationIds.map((id) => (
+                    destDraft?.mode === "add" && destDraft.fixedId === id ? (
+                      <form
+                        key={`unmapped-edit-${id}`}
+                        className="destination-editor"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void run(submitDestinationDraft);
+                        }}
+                      >
+                        <div className="destination-editor-fields">
+                          <label className="field-label" htmlFor="dest-add-name">Name</label>
+                          <Input
+                            id="dest-add-name"
+                            size="compact"
+                            aria-label="Destination name"
+                            disabled={busy}
+                            value={destDraft.name}
+                            onChange={event => setDestDraft(current => current ? { ...current, name: event.target.value } : current)}
+                          />
+                          <label className="field-label" htmlFor="dest-add-path">Folder</label>
+                          <div className="sync-folder-row">
+                            <Input
+                              id="dest-add-path"
+                              size="compact"
+                              aria-label="Destination folder"
+                              disabled={busy}
+                              autoFocus
+                              placeholder={isWindows ? `C:\\Users\\you\\.${id}\\skills` : `/Users/you/.${id}/skills`}
+                              value={destDraft.path}
+                              onChange={event => setDestDraft(current => current ? { ...current, path: event.target.value } : current)}
+                            />
+                            <Button size="compact" type="button" disabled={busy} onClick={() => void run(chooseDestinationFolder)}>Choose folder</Button>
+                          </div>
+                        </div>
+                        <div className="destination-editor-actions">
+                          <Button size="compact" type="button" disabled={busy} onClick={() => { setDestDraft(null); setError(""); }}>Cancel</Button>
+                          <Button size="compact" type="submit" variant="secondary" disabled={busy || !destDraft.name.trim() || !destDraft.path.trim()}>Add</Button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="destination-row is-unmapped" key={`unmapped-${id}`}>
+                        <DestinationIcon id={id} unmapped />
+                        <div className="destination-meta">
+                          <strong>{id}</strong>
+                          <small>Not configured</small>
+                        </div>
+                        <div className="destination-row-actions">
+                          <Button size="compact" disabled={busy || syncing} aria-label={`Configure ${id}`} onClick={() => startAddDestination(id)}>Configure</Button>
+                        </div>
+                      </div>
+                    )
+                  ))}
+                </div>
                 <h3>Default destinations</h3>
                 <div className="target-options">
                   {destinations
@@ -609,7 +863,7 @@ function App() {
                     </AppAccordion>
                   )}
                 </div>
-                <div className="settings-actions"><Button disabled={busy || !skills.length} onClick={() => void showRestore()}>Undo setup…</Button><Button disabled={busy} onClick={() => void run(async () => { await api.rescan(); await refresh(); })}>Rescan skills</Button></div>
+                <div className="settings-actions"><Button disabled={busy || !skills.length} onClick={() => void showRestore()}>Undo setup…</Button><Button disabled={busy} onClick={() => void run(async () => { const nextSkills = await api.rescan(); const configured = await api.destinations(); setSkills(nextSkills); setDestinations(configured); syncSavedTargets(configured); })}>Rescan skills</Button></div>
               </>
             ) : (
               <>

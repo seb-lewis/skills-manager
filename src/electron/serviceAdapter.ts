@@ -51,7 +51,12 @@ export function createBridgeService(onSyncConfigChanged?: () => void) {
     fixBrokenLinks: previewId => afterRecovery(() => service.fixBrokenLinks(previewId)),
     enable: id => afterRecovery(() => service.enable(id)),
     disable: id => afterRecovery(() => service.disable(id)),
-    setDestinations: (id, destinationIds) => afterRecovery(() => service.setDestinations(id, destinationIds)),
+    setDestinations: (id, destinationIds, options) => afterRecovery(() => service.setDestinations(id, destinationIds, options)),
+    destinations: () => afterRecovery(() => service.destinations()),
+    addDestination: input => afterRecovery(() => service.addDestination(input)),
+    updateDestination: input => afterRecovery(() => service.updateDestination(input)),
+    removeDestination: id => afterRecovery(() => service.removeDestination(id)),
+    resetDestination: id => afterRecovery(() => service.resetDestination(id)),
     delete: id => afterRecovery(() => service.delete(id)),
     removeMissing: id => afterRecovery(() => service.removeMissing(id)),
     async rescan() {

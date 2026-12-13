@@ -103,7 +103,8 @@ export async function scanRoots(paths: RuntimePaths, roots = paths.destinations,
   checkCancelled();
   const skills: ScannedSkill[] = [];
   const issues: Issue[] = [];
-  const claudeSynced = path.join(paths.home, '.claude', 'skills', 'synced');
+  const claudeRoot = paths.destinations.find(d => d.id === 'claude');
+  const claudeSynced = claudeRoot ? path.join(claudeRoot.path, 'synced') : path.join(paths.home, '.claude', 'skills', 'synced');
   const realClaudeSynced = scope === 'personal' ? await fs.realpath(claudeSynced).catch(() => undefined) : undefined;
   async function resolveFolder(folder: string): Promise<string | undefined> {
     try { return await fs.realpath(folder); }

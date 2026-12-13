@@ -1,5 +1,24 @@
 export interface Issue { path: string; message: string }
-export interface Destination { id: string; name: string; path: string; writable: boolean; availableTo: string[] }
+export interface Destination {
+  id: string;
+  name: string;
+  path: string;
+  displayPath?: string;
+  writable: boolean;
+  availableTo: string[];
+  builtIn?: boolean;
+  defaultName?: string;
+  defaultPath?: string;
+}
+export interface DestinationInput { id?: string; name: string; path: string }
+export interface DestinationUpdateInput { id: string; name?: string; path?: string }
+export interface DestinationMutationResult {
+  ok: boolean;
+  destination?: Destination;
+  destinations: Destination[];
+  skills: SkillSummary[];
+  issues: Issue[];
+}
 export interface SourceRecord { path: string; repository?: string; revision?: string; subpath?: string; replaced?: boolean }
 export interface StoredSkill { id: string; name: string; description: string; linkName: string; canonicalPath: string; contentHash: string; sources: SourceRecord[]; enabled: boolean; destinations: string[]; linkedDestinations: string[]; issues: Issue[] }
 export interface SkillSummary extends StoredSkill { contentState: 'ready' | 'changed' | 'missing' | 'invalid' }
@@ -97,7 +116,12 @@ export interface SkillsBridge {
   fixBrokenLinks(previewId: string): Promise<OperationResult>;
   enable(id: string): Promise<OperationResult>;
   disable(id: string): Promise<OperationResult>;
-  setDestinations(id: string, destinationIds: string[]): Promise<OperationResult>;
+  setDestinations(id: string, destinationIds: string[], options?: { keepUnmapped?: boolean }): Promise<OperationResult>;
+  destinations(): Promise<Destination[]>;
+  addDestination(input: DestinationInput): Promise<DestinationMutationResult>;
+  updateDestination(input: DestinationUpdateInput): Promise<DestinationMutationResult>;
+  removeDestination(id: string): Promise<DestinationMutationResult>;
+  resetDestination(id: string): Promise<DestinationMutationResult>;
   delete(id: string): Promise<OperationResult>;
   removeMissing(id: string): Promise<OperationResult>;
   importPreview(source: string): Promise<ImportPreview | SetupPreview>;

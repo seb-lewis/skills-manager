@@ -7,6 +7,10 @@
 - **Windows support (`win-x64` zip) alongside macOS (`mac-arm64` zip):**
   - Uses NTFS directory junctions on Windows for managed skill destination links (no Administrator privileges or Developer Mode required) with normalized link target comparisons and safe junction removal.
   - Cross-platform home/path resolution (`HOME` / `USERPROFILE`), case-insensitive Windows path comparisons, Windows reserved filename protection (`CON`, `NUL`, `COM1`, trailing dots/spaces), cross-platform Git import discovery and process termination, and native dark Windows window controls (`titleBarOverlay`, hidden menu bar, `Ctrl K`, `Show in Explorer`).
+- **Customizable destinations (Settings & headless CLI):**
+  - Add arbitrary named local skill roots via folder picker or path, edit labels and paths on both built-in and custom destinations (with `Reset` for customized built-ins), and safely remove custom destinations—persisted locally in `~/.skills-manager/destinations.json` and reflected immediately everywhere (defaults, sidebar, Setup, Import, toggles, Edit locations, Undo/Restore, and headless CLI) with no restart.
+  - Changing a destination's path safely moves only verified owned links while protecting unrelated files, unmanaged skills, and foreign symlinks, and rejects occupied targets, active disabled links, or overlapping/unsafe paths (roots, store, sync folder, home/ancestors, system dirs, files, or individual skill folders) before modifying disk state.
+  - Adding a destination never accidentally adopts pre-existing skill folders; stable cross-machine IDs are derived from destination names without syncing absolute paths or creating unapproved folders; unmapped cross-machine assignments are retained without erasure and activate automatically once mapped locally.
 - **Antigravity destination (`antigravity`):**
   - Added first-class support for `~/.gemini/config/skills` on both macOS and Windows, preserving compatibility with existing 20-char hex skill IDs.
 - **Bidirectional multi-device sync via a private shared directory:**
@@ -22,11 +26,12 @@
   - Single-instance `--background` launch flag to start the sync scheduler hidden at OS login (hiding the macOS Dock icon until opened, and exiting cleanly if automatic sync is disabled).
   - Closing the last window keeps the sync scheduler running while automatic sync is enabled; launching normally reopens and focuses the window; explicit Quit or disabling sync exits cleanly.
   - All scheduled syncs serialize with UI/IPC operations and coordinate across processes with `~/.skills-manager/sync.lock`.
-  - Packaged Electron headless flags: `--configure-sync`, `--setup-existing` (with `--dry-run`, skipping conflicts/external/unsafe skills safely), `--sync-once`, `--sync-dir`, `--interval`, `--device-id`, `--destinations`, `--home`, and `--json`.
+  - Packaged Electron headless flags: `--list-destinations`, `--add-destination`, `--update-destination`, `--remove-destination`, `--reset-destination`, `--dest-name`, `--dest-path`, `--dest-id`, `--configure-sync`, `--setup-existing` (with `--dry-run`, skipping conflicts/external/unsafe skills safely), `--sync-once`, `--sync-dir`, `--interval`, `--device-id`, `--destinations`, `--home`, and `--json`.
 
 ### Verification
 
-- TypeScript strict typecheck (`npm run typecheck`), production bundle (`npm run build`), full behavior E2E test suite (`npm test`) covering core management, recovery, Windows path/junction semantics, multi-home bidirectional sync, conflict handling, safety guards, serialization, and headless setup/sync.
+- TypeScript strict typecheck (`npm run typecheck`), production bundle (`npm run build`), full behavior E2E test suite (`npm test`, 42 tests) covering core management, recovery, customizable destinations (path/overlap validation, safe owned-link migration, unrelated-file protection, accidental-adoption prevention, two different OS-style homes sync + unmapped retention/activation, restore, headless CLI), Windows path/junction semantics, multi-home bidirectional sync, conflict handling, safety guards, serialization, and headless setup/sync.
+- Real Electron + Playwright UI verification against isolated demo homes (`artifacts/ui/verify-destinations.mjs` and `artifacts/ui/verify.mjs`) confirming zero overflow and live reflection across Settings, sidebar, Edit locations, and disk links.
 - Packaged macOS `arm64` zip and Windows `x64` zip builds verified with `npm_config_ignore_scripts=true`, plus live packaged-binary headless `--configure-sync`, `--setup-existing`, and `--sync-once` verification against isolated temporary homes.
 
 ### Known limits

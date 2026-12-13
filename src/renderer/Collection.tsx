@@ -21,9 +21,9 @@ type View = keyof typeof views;
 const tools: Record<string, LucideIcon> = {
   agents: Users, claude: Asterisk, codex: SquareTerminal, antigravity: Orbit, pi: Pi, opencode: Box,
 };
-export function DestinationIcon({ id }: { id: string }) {
+export function DestinationIcon({ id, unmapped }: { id: string; unmapped?: boolean }) {
   const Icon = tools[id] ?? FolderOpen;
-  return <span className="tool-icon" data-tool={id} aria-hidden="true"><Icon size={16} /></span>;
+  return <span className="tool-icon" data-tool={id} data-unmapped={unmapped ? 'true' : undefined} aria-hidden="true"><Icon size={16} /></span>;
 }
 export function needsRepair(skill: SkillSummary) {
   return skill.contentState === 'ready' && skill.enabled && skill.issues.some(issue => issue.message === 'Some links are missing.');
@@ -78,7 +78,11 @@ export function Collection(props: CollectionProps) {
   const keyboardRow = useRef<{ id: string; position: number } | null>(null);
   const reduceMotion = useReducedMotion();
   const isMac = window.skillsManager.platform === 'darwin';
+  const isConfigured = (id: string) => destinations.some(d => d.id === id && d.writable);
   const destinationName = (id: string) => destinations.find(d => d.id === id)?.name ?? id;
+  useEffect(() => {
+    if (agent && !destinations.some(d => d.id === agent && d.writable)) setAgent('');
+  }, [agent, destinations]);
   const index = useMemo(() => skills.map(skill => ({
     skill, name: normalize(skill.name),
     text: normalize([skill.name, skill.linkName, skill.description, ...skill.sources.map(s => s.repository ?? s.path)].join(' ')),
@@ -165,9 +169,9 @@ export function Collection(props: CollectionProps) {
             onClick={() => setView(item)}><Icon size={17} />{item}<span className="nav-count">{count}</span></button>;
         })}
         <h2>Destinations</h2>
-        {destinations.filter(d => d.writable).map(d => <button key={d.id} aria-pressed={agent === d.id}
+        {destinations.filter(d => d.writable).map(d => <button key={d.id} aria-pressed={agent === d.id} title={d.name}
           onClick={() => setAgent(agent === d.id ? '' : d.id)}>
-          <DestinationIcon id={d.id} />{d.name}
+          <DestinationIcon id={d.id} /><span className="nav-label">{d.name}</span>
           {agent === d.id ? <X className="nav-count" size={14} /> : <span className="nav-count">{skills.filter(s => s.destinations.includes(d.id)).length}</span>}
         </button>)}
       </nav>
@@ -211,7 +215,7 @@ export function Collection(props: CollectionProps) {
           {selected.length ? <div className="bulk-bar" aria-label="Selected skills">
             <span role="status">{selected.length} selected</span>
             {selected.some(s => s.contentState === 'changed') && <Button disabled={busy || selected.some(s => !['ready', 'changed'].includes(s.contentState))} onClick={e => props.onBulk('keep', e.currentTarget)}>Keep current files</Button>}
-            <Button disabled={busy || selected.some(s => s.contentState !== 'ready' || !s.destinations.length)} onClick={e => props.onBulk('enable', e.currentTarget)}>Enable</Button>
+            <Button disabled={busy || selected.some(s => s.contentState !== 'ready' || !s.destinations.some(isConfigured))} onClick={e => props.onBulk('enable', e.currentTarget)}>Enable</Button>
             <Button disabled={busy || selected.some(s => s.contentState === 'missing')} onClick={e => props.onBulk('disable', e.currentTarget)}>Disable</Button>
             <Button variant="ghost" className="danger-text text-red-400" disabled={busy || selected.some(s => s.contentState === 'missing')} onClick={e => props.onBulk('delete', e.currentTarget)}>Delete</Button>
             <Button variant="ghost" aria-label="Clear selection" onClick={() => setChosen([])}><X size={15} /></Button>
@@ -233,7 +237,7 @@ export function Collection(props: CollectionProps) {
             const changed = skill.contentState === 'changed';
             const missing = skill.contentState === 'missing';
             const ready = skill.contentState === 'ready';
-            const destinationsLabel = skill.destinations.map(destinationName).join(', ');
+            const destinationsLabel = skill.destinations.map(id => isConfigured(id) ? destinationName(id) : `${id} (Not configured)`).join(', ');
             const open = (origin: HTMLElement, edit = false) => props.onOpen(skill, origin, edit);
             return <article key={skill.id} className={['skill-row', props.detailId === skill.id && 'current', chosen.includes(skill.id) && 'is-selected'].filter(Boolean).join(' ')}>
               <Checkbox aria-label={`Select ${skill.name}`} disabled={busy} checked={chosen.includes(skill.id)}
@@ -261,7 +265,7 @@ export function Collection(props: CollectionProps) {
                 : needsRepair(skill) ? <button className="quick-fix" disabled={blocked} onClick={() => props.onToggle(skill, true)}>Repair</button>
                 : hasActiveLinks(skill) ? <button className="quick-fix" disabled={blocked} onClick={() => props.onRemoveLinks(skill.id)}>Remove active links</button>
                 : <button className="tool-stack" aria-label={`Edit locations for ${skill.name}`} title={destinationsLabel || 'Edit locations'} disabled={blocked} onClick={e => open(e.currentTarget, true)}>
-                  {skill.destinations.slice(0, 4).map(id => <DestinationIcon key={id} id={id} />)}
+                  {skill.destinations.slice(0, 4).map(id => <DestinationIcon key={id} id={id} unmapped={!isConfigured(id)} />)}
                   {skill.destinations.length > 4 && <span>+{skill.destinations.length - 4}</span>}
                   {!skill.destinations.length && <><Plus size={14} />Destinations</>}
                 </button>}

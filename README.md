@@ -2,7 +2,7 @@
 
 **Find, add, manage, and sync your AI coding skills across macOS and Windows.**
 
-Skills are folders of instructions and supporting files that coding assistants use for tasks such as reviewing code or writing docs. Skills Manager works with **Claude Code, Codex, Antigravity, Pi, and OpenCode**.
+Skills are folders of instructions and supporting files that coding assistants use for tasks such as reviewing code or writing docs. Skills Manager comes ready for **Claude Code, Codex, Antigravity, Pi, and OpenCode**, and lets you add or customize any local skills destination in **Settings → Destinations**.
 
 Keep one shared copy of a skill. Edit its files once, and every tool linked to it sees the change. Sync your collection automatically between machines through your own private shared directory (Syncthing, SSH/rsync, or any folder sync tool).
 
@@ -36,6 +36,8 @@ Windows builds use NTFS directory junctions for destination links so Skills Mana
 
 ## Supported destinations
 
+Built-in destinations are preconfigured below, and you can edit any destination's label or folder (including built-ins) or add and remove custom destinations in **Settings → Destinations** (saved locally in `~/.skills-manager/destinations.json`, taking effect immediately without restarting).
+
 | Destination ID | Tool | Default path |
 | --- | --- | --- |
 | `agents` | Shared Agents (Codex, OpenCode) | `~/.agents/skills` |
@@ -44,6 +46,9 @@ Windows builds use NTFS directory junctions for destination links so Skills Mana
 | `pi` | Pi | `~/.pi/agent/skills` |
 | `opencode` | OpenCode | `~/.config/opencode/skills` (or `$XDG_CONFIG_HOME/opencode/skills`) |
 | `codex` | Codex | `~/.codex/skills` (or `$CODEX_HOME/skills`) |
+
+- **Safe path changes & removal:** Changing a destination's path safely moves only managed links owned by Skills Manager and rejects overlapping or occupied targets before changing disk state. Removing a custom destination removes only owned links and never deletes unrelated files.
+- **Cross-machine portability:** Custom destinations use stable IDs derived from their name (for example, `Cursor` → `cursor`). Absolute local paths stay in `~/.skills-manager/destinations.json` and are never synced. Skills assigned to a destination that is not yet configured on another machine retain that assignment without creating unapproved folders and activate automatically once you map that destination locally.
 
 ## Fast keyboard & collection workflows
 
@@ -110,6 +115,8 @@ Run the packaged binary headlessly without opening a window:
 
 **macOS:**
 ```sh
+"/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --add-destination --dest-name "Cursor" --dest-path "$HOME/.cursor/skills"
+"/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --list-destinations
 "/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --configure-sync --sync-dir "$HOME/Sync/skills-manager" --interval 60
 "/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --setup-existing --dry-run
 "/Applications/Skills Manager.app/Contents/MacOS/Skills Manager" --setup-existing --sync-once
@@ -118,12 +125,15 @@ Run the packaged binary headlessly without opening a window:
 
 **Windows (PowerShell):**
 ```powershell
+& ".\Skills Manager.exe" --add-destination --dest-name "Cursor" --dest-path "C:\Users\$env:USERNAME\.cursor\skills"
+& ".\Skills Manager.exe" --list-destinations
 & ".\Skills Manager.exe" --configure-sync --sync-dir "C:\Users\$env:USERNAME\Sync\skills-manager" --interval 60
 & ".\Skills Manager.exe" --setup-existing --dry-run
 & ".\Skills Manager.exe" --setup-existing --sync-once
 & ".\Skills Manager.exe" --sync-once
 ```
 
+- `--list-destinations`, `--add-destination`, `--update-destination <id>`, `--remove-destination <id>`, and `--reset-destination <id>` (with `--dest-name`, `--dest-path`, and optional `--dest-id`) manage `~/.skills-manager/destinations.json` with the same link-preservation and safety checks as the GUI.
 - `--setup-existing` adopts only clean, non-conflicting existing personal skills in place and leaves name conflicts, external skills, and issue-bearing folders untouched.
 - `--sync-once` runs one serialized bidirectional sync cycle (coordinated via `~/.skills-manager/sync.lock` so it is safe even while the GUI app is open) and exits `0` on clean completion or `1` if issues occurred.
 - Add `--json` for machine-readable output or `--home <path>` to target a specific home directory.

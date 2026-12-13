@@ -12,7 +12,7 @@ import type {
   SyncResult,
   SyncStatus,
 } from '../shared/types';
-import { sameName, validName } from '../shared/validation';
+import { sameName, validDestinationId, validName } from '../shared/validation';
 import { atomicJson, readCatalog } from './catalog';
 import { exists, isSyncJunk, portableTreeHash, treeHash } from './discovery';
 import { removeLink, renameWithRetry, safeChmod, writableDirectories } from './files';
@@ -683,7 +683,8 @@ function chooseUniqueConflictName(baseLinkName: string, remoteHash: string, cata
 
 /**
  * Safely reconcile a local skill's enabled state and destination links without ever overwriting unrelated files.
- * Preserves the exact desired enabled state across peers, including when validDestinations is empty.
+ * Preserves the exact desired enabled state and all valid destination IDs (including unmapped cross-machine IDs),
+ * while creating or removing links only inside locally configured writable destination roots.
  */
 async function reconcileSkillLinks(
   tx: SkillsTransaction,
@@ -693,7 +694,8 @@ async function reconcileSkillLinks(
   issues: Issue[],
   options: { isNewSkill?: boolean; getLinkIndex?: () => Promise<DestinationLinkIndex> } = {},
 ): Promise<void> {
-  const validDestinations = [...new Set(desiredDestinations)].filter(id =>
+  const validDestinations = [...new Set(desiredDestinations)].filter(validDestinationId);
+  const mappedDestinations = validDestinations.filter(id =>
     tx.paths.destinations.some(root => root.id === id && root.writable),
   );
   skill.destinations = validDestinations;
@@ -710,9 +712,9 @@ async function reconcileSkillLinks(
     return;
   }
 
-  // Remove links only in destinations no longer selected (newly installed skills have no prior managed links).
+  // Remove links only in locally configured destinations no longer selected (newly installed skills have no prior managed links).
   if (!options.isNewSkill) {
-    const desiredSet = new Set(validDestinations);
+    const desiredSet = new Set(mappedDestinations);
     const unselectedRoots = tx.paths.destinations.filter(root => !desiredSet.has(root.id));
     if (unselectedRoots.length) {
       try {
@@ -733,8 +735,8 @@ async function reconcileSkillLinks(
     }
   }
 
-  // Link desired destinations, never overwriting occupied unrelated paths.
-  for (const id of validDestinations) {
+  // Link locally configured desired destinations, never creating unmapped paths or overwriting occupied unrelated paths.
+  for (const id of mappedDestinations) {
     const root = tx.paths.destinations.find(d => d.id === id && d.writable);
     if (!root) continue;
     for (const file of tx.destinationFiles(skill, root)) {
@@ -1225,7 +1227,7 @@ export async function runSyncOnce(service: SkillsService, options: SyncRunOption
               // First-time adoption of an identical skill already present on both machines.
               record.contentClock = mergeClocks(record.contentClock, P.contentClock);
               const unionDests = [...new Set([...record.destinations, ...P.destinations])]
-                .filter(id => paths.destinations.some(root => root.id === id && root.writable))
+                .filter(validDestinationId)
                 .sort();
               const desiredEnabled = P.enabled;
               if (localSkill && (desiredEnabled !== localSkill.enabled || JSON.stringify(unionDests) !== JSON.stringify([...localSkill.destinations].sort()))) {
@@ -1386,7 +1388,7 @@ export async function runSyncOnce(service: SkillsService, options: SyncRunOption
                     contentHash: installed.contentHash,
                     sources: (P.sources ?? []).map(src => ({ path: '.', ...src })),
                     enabled: false,
-                    destinations: P.destinations.filter(id => paths.destinations.some(root => root.id === id && root.writable)),
+                    destinations: P.destinations.filter(validDestinationId),
                     linkedDestinations: [],
                     issues: [],
                   };
@@ -1485,7 +1487,7 @@ export async function runSyncOnce(service: SkillsService, options: SyncRunOption
             if (!contentConflicted && !record.deleted && !P.deleted && localSkill) {
               const cmpMeta = compareClocks(record.metaClock, P.metaClock);
               if (cmpMeta === 'before') {
-                const desiredDests = P.destinations.filter(id => paths.destinations.some(root => root.id === id && root.writable));
+                const desiredDests = P.destinations.filter(validDestinationId);
                 const nameCollision = !sameName(localSkill.name, P.name)
                   && catalog.some(item => item.id !== localSkill!.id && sameName(item.name, P.name));
                 if (!nameCollision) localSkill.name = P.name;
@@ -1506,7 +1508,7 @@ export async function runSyncOnce(service: SkillsService, options: SyncRunOption
                 } else {
                   const baseDests = prev?.destinations ?? [];
                   const mergedDests = mergeDestinations3Way(baseDests, record.destinations, P.destinations)
-                    .filter(id => paths.destinations.some(root => root.id === id && root.writable));
+                    .filter(validDestinationId);
                   let mergedEnabled = record.enabled;
                   if (record.enabled !== P.enabled) {
                     if (prev && record.enabled === prev.enabled && P.enabled !== prev.enabled) mergedEnabled = P.enabled;

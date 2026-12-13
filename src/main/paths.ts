@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import type { Destination } from '../shared/types';
+import { loadConfiguredDestinationsSync } from './destinations';
 
 export interface RuntimePaths {
   home: string;
@@ -12,6 +13,8 @@ export interface RuntimePaths {
   syncConfig: string;
   syncState: string;
   syncLock: string;
+  destinationsConfig: string;
+  builtInDestinations: Destination[];
   destinations: Destination[];
 }
 
@@ -37,14 +40,31 @@ export function resolvePaths(requestedHome?: string, env: NodeJS.ProcessEnv = pr
   const home = resolveHome(requestedHome, env);
   const defaultHome = path.resolve(env.HOME || env.USERPROFILE || os.homedir());
   const store = path.join(home, '.skills-manager');
-  const root = (id: string, name: string, folder: string, writable = true, availableTo = [name]): Destination => ({
-    id,
-    name,
-    path: path.resolve(folder),
-    writable,
-    availableTo,
-  });
+  const root = (id: string, name: string, folder: string, writable = true, availableTo = [name]): Destination => {
+    const resolved = path.resolve(folder);
+    return {
+      id,
+      name,
+      path: resolved,
+      writable,
+      availableTo,
+      builtIn: true,
+      defaultName: name,
+      defaultPath: resolved,
+    };
+  };
   const isolated = Boolean(env.SKILLS_MANAGER_HOME) || !samePath(home, defaultHome);
+  const syncConfig = path.join(store, 'sync.json');
+  const destinationsConfig = path.join(store, 'destinations.json');
+  const builtInDestinations: Destination[] = [
+    root('agents', 'Shared Agents', path.join(home, '.agents', 'skills'), true, ['Codex', 'OpenCode']),
+    root('claude', 'Claude Code', path.join(home, '.claude', 'skills'), true, ['Claude Code', 'OpenCode']),
+    root('antigravity', 'Antigravity', path.join(home, '.gemini', 'config', 'skills')),
+    root('pi', 'Pi', path.join(home, '.pi', 'agent', 'skills')),
+    root('opencode', 'OpenCode', path.join((!isolated && env.XDG_CONFIG_HOME) || path.join(home, '.config'), 'opencode', 'skills')),
+    root('codex', 'Codex', path.join((!isolated && env.CODEX_HOME) || path.join(home, '.codex'), 'skills')),
+  ];
+  const destinations = loadConfiguredDestinationsSync(destinationsConfig, builtInDestinations, home, store, syncConfig);
   return {
     home,
     store,
@@ -52,17 +72,12 @@ export function resolvePaths(requestedHome?: string, env: NodeJS.ProcessEnv = pr
     catalog: path.join(store, 'catalog.json'),
     operations: path.join(store, 'operations'),
     staging: path.join(store, 'staging'),
-    syncConfig: path.join(store, 'sync.json'),
+    syncConfig,
     syncState: path.join(store, 'sync-state.json'),
     syncLock: path.join(store, 'sync.lock'),
-    destinations: [
-      root('agents', 'Shared Agents', path.join(home, '.agents', 'skills'), true, ['Codex', 'OpenCode']),
-      root('claude', 'Claude Code', path.join(home, '.claude', 'skills'), true, ['Claude Code', 'OpenCode']),
-      root('antigravity', 'Antigravity', path.join(home, '.gemini', 'config', 'skills')),
-      root('pi', 'Pi', path.join(home, '.pi', 'agent', 'skills')),
-      root('opencode', 'OpenCode', path.join((!isolated && env.XDG_CONFIG_HOME) || path.join(home, '.config'), 'opencode', 'skills')),
-      root('codex', 'Codex', path.join((!isolated && env.CODEX_HOME) || path.join(home, '.codex'), 'skills')),
-    ],
+    destinationsConfig,
+    builtInDestinations,
+    destinations,
   };
 }
 

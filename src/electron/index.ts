@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createBridgeService } from './serviceAdapter'
 import { isHeadlessArgs, runHeadless } from '../main/headless'
 import { createSyncScheduler, isAutoSyncEnabled, normalizeSyncConfig, readSyncConfig } from '../main/sync'
-import type { ImportApply, SyncConfig } from '../shared/types'
+import type { DestinationInput, DestinationUpdateInput, ImportApply, SyncConfig } from '../shared/types'
 
 const cliArgs = process.argv.slice(app.isPackaged ? 1 : 2)
 const headless = isHeadlessArgs(cliArgs)
@@ -39,6 +39,25 @@ function selection(value: unknown): ImportApply {
     return { skillId: text(entry.skillId), name: text(entry.name) }
   })
   return { previewId: text(previewId), skillIds: skillIds.map(text), destinations: destinations.map(text), ...(parsedNames ? { names: parsedNames } : {}) }
+}
+
+function destinationInput(value: unknown): DestinationInput {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid destination.')
+  const raw = value as Record<string, unknown>
+  const name = text(raw.name)
+  const folder = text(raw.path)
+  const id = raw.id !== undefined ? text(raw.id) : undefined
+  return { ...(id ? { id } : {}), name, path: folder }
+}
+
+function destinationUpdateInput(value: unknown): DestinationUpdateInput {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid destination.')
+  const raw = value as Record<string, unknown>
+  const id = text(raw.id)
+  const name = raw.name !== undefined ? text(raw.name) : undefined
+  const folder = raw.path !== undefined ? text(raw.path) : undefined
+  if (name === undefined && folder === undefined) throw new Error('Invalid destination.')
+  return { id, ...(name !== undefined ? { name } : {}), ...(folder !== undefined ? { path: folder } : {}) }
 }
 
 function syncPatch(value: unknown): Partial<SyncConfig> {
@@ -177,8 +196,21 @@ if (headless) {
     register('disable', value => bridge.disable(text(value)))
     register('setDestinations', value => {
       if (!value || typeof value !== 'object' || !('id' in value) || !('destinationIds' in value) || !Array.isArray(value.destinationIds) || value.destinationIds.length > 100) throw new Error('Invalid destinations.')
-      return bridge.setDestinations(text(value.id), value.destinationIds.map(text))
+      const raw = value as { id: unknown; destinationIds: unknown[]; options?: unknown }
+      let options: { keepUnmapped?: boolean } | undefined
+      if (raw.options !== undefined) {
+        if (!raw.options || typeof raw.options !== 'object' || Array.isArray(raw.options)) throw new Error('Invalid destinations.')
+        const keepUnmapped = (raw.options as Record<string, unknown>).keepUnmapped
+        if (keepUnmapped !== undefined && typeof keepUnmapped !== 'boolean') throw new Error('Invalid destinations.')
+        options = keepUnmapped !== undefined ? { keepUnmapped } : undefined
+      }
+      return bridge.setDestinations(text(raw.id), raw.destinationIds.map(text), options)
     })
+    register('destinations', () => bridge.destinations())
+    register('addDestination', value => bridge.addDestination(destinationInput(value)))
+    register('updateDestination', value => bridge.updateDestination(destinationUpdateInput(value)))
+    register('removeDestination', value => bridge.removeDestination(text(value)))
+    register('resetDestination', value => bridge.resetDestination(text(value)))
     register('delete', value => bridge.delete(text(value)))
     register('acceptChanges', value => bridge.acceptChanges(text(value)))
     register('removeMissing', value => bridge.removeMissing(text(value)))

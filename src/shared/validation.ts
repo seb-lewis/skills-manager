@@ -8,6 +8,24 @@ export function validName(name: string): boolean {
 
 export function sameName(a: string, b: string): boolean { return a.toLowerCase() === b.toLowerCase(); }
 
+const DESTINATION_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+export function validDestinationId(id: string): boolean {
+  return DESTINATION_ID_RE.test(id);
+}
+
+/** Derive a stable cross-machine destination ID from a display name. */
+export function destinationIdFromName(name: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+    .replace(/-+$/, '');
+  return slug;
+}
+
 /** Cross-platform path helpers safe for renderer use without node:path. */
 export function normalizeDisplayPath(file: string): string {
   return file.replace(/\\/g, '/').replace(/\/+$/, '');
