@@ -1,12 +1,84 @@
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, mkdir, rm, lstat, realpath } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, rm, lstat, realpath, writeFile, access } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
 import { tmpdir } from "node:os";
-import { homedir } from "node:os";
 import { isAbsolute, join, resolve, relative } from "node:path";
 import { exists, scanRoots, treeHash } from './discovery';
 import type { ImportOrigin } from '../shared/types';
 import { writableDirectories } from './files';
-import { skillFolderName, inside, type RuntimePaths } from './paths';
+import { skillFolderName, inside, resolveHome, type RuntimePaths } from './paths';
+
+function isWindowsDrivePath(value: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(value);
+}
+
+export async function resolveGitExecutable(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  if (platform === 'darwin') return '/usr/bin/git';
+  if (platform !== 'win32') {
+    try {
+      await access('/usr/bin/git', fsConstants.X_OK);
+      return '/usr/bin/git';
+    } catch {
+      return 'git';
+    }
+  }
+  const candidates = [
+    env.ProgramFiles ? join(env.ProgramFiles, 'Git', 'cmd', 'git.exe') : '',
+    env['ProgramFiles(x86)'] ? join(env['ProgramFiles(x86)'], 'Git', 'cmd', 'git.exe') : '',
+    env.LocalAppData ? join(env.LocalAppData, 'Programs', 'Git', 'cmd', 'git.exe') : '',
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (await exists(candidate)) return candidate;
+  }
+  return 'git.exe';
+}
+
+function gitInstallHint(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'darwin') return 'Install Git with the Apple Command Line Tools to import repositories.';
+  if (platform === 'win32') return 'Install Git for Windows to import repositories.';
+  return 'Install Git to import repositories.';
+}
+
+function buildIsolatedGitEnv(base: string, home: string, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  const tmpDir = join(base, 'tmp');
+  const emptyGitConfig = join(base, 'gitconfig');
+  if (platform === 'win32') {
+    return {
+      PATH: process.env.PATH ?? '',
+      SystemRoot: process.env.SystemRoot ?? 'C:\\Windows',
+      COMSPEC: process.env.COMSPEC ?? 'C:\\Windows\\System32\\cmd.exe',
+      PATHEXT: process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD',
+      HOME: home,
+      USERPROFILE: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      XDG_CACHE_HOME: join(home, '.cache'),
+      XDG_DATA_HOME: join(home, '.local', 'share'),
+      TMPDIR: tmpDir,
+      TEMP: tmpDir,
+      TMP: tmpDir,
+      CI: '1',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: emptyGitConfig,
+      GIT_TERMINAL_PROMPT: '0',
+    };
+  }
+  return {
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_CACHE_HOME: join(home, '.cache'),
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+    TMPDIR: tmpDir,
+    CI: '1',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: emptyGitConfig,
+    GIT_TERMINAL_PROMPT: '0',
+  };
+}
 
 /** Validate original trees before copying any supporting file or link. */
 export async function stageImportTrees(sourceRoot: string, root: string, paths: RuntimePaths, names: string[], signal?: AbortSignal, boundary = sourceRoot) {
@@ -49,9 +121,15 @@ export function parseImportSource(input: string): {
 } {
   const value = input.trim();
   if (!value) throw new Error("Enter a repository or a supported skills command.");
-  if (isAbsolute(value)) return { source: value, skills: [], localPath: value };
-  if (value.startsWith('~/')) { const localPath = resolve(process.env.SKILLS_MANAGER_HOME || homedir(), value.slice(2)); return { source: localPath, skills: [], localPath }; }
-  if (/[\n\r`;|&<>$\\]/.test(value)) throw new Error('Enter a repository or a supported skills command.');
+  if (isAbsolute(value) || isWindowsDrivePath(value)) return { source: value, skills: [], localPath: value };
+  if (value.startsWith('~/') || value.startsWith('~\\')) {
+    const localPath = resolve(resolveHome(), value.slice(2));
+    return { source: localPath, skills: [], localPath };
+  }
+  if (/[\n\r`;|&<>$]/.test(value)) throw new Error('Enter a repository or a supported skills command.');
+  if (value.includes('\\') && !value.startsWith('.\\') && !value.startsWith('..\\') && !/[a-zA-Z]:\\/.test(value)) {
+    throw new Error('Enter a repository or a supported skills command.');
+  }
   if (value.startsWith("https://skills.sh/")) {
     const url = new URL(value);
     const parts = url.pathname.split("/").filter(Boolean);
@@ -94,8 +172,14 @@ export function parseImportSource(input: string): {
     }
     if (!count) throw new Error('Enter a valid skill name.');
   }
-  if (source.startsWith('~/')) { const localPath = resolve(process.env.SKILLS_MANAGER_HOME || homedir(), source.slice(2)); return { source: localPath, skills, localPath }; }
-  if (isAbsolute(source) || source.startsWith('./') || source.startsWith('../') || source === '.' || source === '..') return { source, skills, localPath: resolve(source) };
+  if (source.startsWith('~/') || source.startsWith('~\\')) {
+    const localPath = resolve(resolveHome(), source.slice(2));
+    return { source: localPath, skills, localPath };
+  }
+  if (isAbsolute(source) || isWindowsDrivePath(source) || source.startsWith('./') || source.startsWith('../') || source.startsWith('.\\') || source.startsWith('..\\') || source === '.' || source === '..') {
+    return { source, skills, localPath: resolve(source) };
+  }
+  if (source.includes('\\')) throw new Error('Enter a repository or a supported skills command.');
   const [reference, fragment, ...extra] = source.split('#');
   if (extra.length) throw new Error('Enter a valid repository reference.');
   const [ref, fragmentSkill, ...extraFilters] = (fragment ?? '').split('@').map(decodeURIComponent);
@@ -153,44 +237,20 @@ export async function stageImport(
     return cleanupTask;
   };
   try {
-    await Promise.all([mkdir(project), mkdir(home), mkdir(join(base, "tmp"))]);
-    const env: NodeJS.ProcessEnv = {
-      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-      HOME: home,
-      USERPROFILE: home,
-      XDG_CONFIG_HOME: join(home, ".config"),
-      XDG_CACHE_HOME: join(home, ".cache"),
-      XDG_DATA_HOME: join(home, ".local/share"),
-      TMPDIR: join(base, "tmp"),
-      CI: "1",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_TERMINAL_PROMPT: "0",
-    };
+    await Promise.all([mkdir(project), mkdir(home), mkdir(join(base, "tmp")), writeFile(join(base, 'gitconfig'), '')]);
+    const env = buildIsolatedGitEnv(base, home);
+    const gitExecutable = !parsed.localPath ? await resolveGitExecutable() : '';
     if (!parsed.localPath) await new Promise<void>((resolve, reject) => {
-      const git = spawn("/usr/bin/git", ["--version"], {
+      const git = spawn(gitExecutable, ["--version"], {
         shell: false,
         env,
         stdio: "ignore",
       });
-      git.once("error", () =>
-        reject(
-          new Error(
-            "Install Git with the Apple Command Line Tools to import repositories.",
-          ),
-        ),
-      );
-      git.once("close", (code) =>
-        code === 0
-          ? resolve()
-          : reject(
-              new Error(
-                "Install Git with the Apple Command Line Tools to import repositories.",
-              ),
-            ),
-      );
+      git.once("error", () => reject(new Error(gitInstallHint())));
+      git.once("close", (code) => code === 0 ? resolve() : reject(new Error(gitInstallHint())));
     });
     const run = (executable: string, args: string[]) => new Promise<void>((resolve, reject) => {
+      const isWin = process.platform === 'win32';
       const child = spawn(
         executable,
         args,
@@ -198,7 +258,7 @@ export async function stageImport(
           cwd: project,
           env,
           shell: false,
-          detached: true,
+          detached: !isWin,
           stdio: ["ignore", "pipe", "pipe"],
         },
       );
@@ -211,6 +271,11 @@ export async function stageImport(
       child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-4000); });
       const abort = () => {
         if (!child.pid) return;
+        if (isWin) {
+          const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { shell: false, stdio: 'ignore' });
+          killer.once('error', () => { try { child.kill('SIGKILL'); } catch { /* ignore */ } });
+          return;
+        }
         try { process.kill(-child.pid, 'SIGKILL'); }
         catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) reject(error); }
       };
@@ -255,10 +320,10 @@ export async function stageImport(
       await mkdir(checkout);
       if (/^[a-f0-9]{40}$/i.test(parsed.ref ?? '')) {
         await mkdir(repository);
-        await run('/usr/bin/git', ['init', repository]);
-        await run('/usr/bin/git', ['-C', repository, 'fetch', '--depth', '1', '--', parsed.url!, parsed.ref!.toLowerCase()]);
-        await run('/usr/bin/git', ['-C', repository, 'checkout', '--detach', 'FETCH_HEAD']);
-      } else await run('/usr/bin/git', ['clone', '--depth', '1', ...(parsed.ref ? ['--branch', parsed.ref] : []), '--', parsed.url!, repository]);
+        await run(gitExecutable, ['init', repository]);
+        await run(gitExecutable, ['-C', repository, 'fetch', '--depth', '1', '--', parsed.url!, parsed.ref!.toLowerCase()]);
+        await run(gitExecutable, ['-C', repository, 'checkout', '--detach', 'FETCH_HEAD']);
+      } else await run(gitExecutable, ['clone', '--depth', '1', ...(parsed.ref ? ['--branch', parsed.ref] : []), '--', parsed.url!, repository]);
       await removeTemporary(join(repository, '.git'));
     }
     if (signal?.aborted) throw new Error('Import canceled.');
@@ -266,7 +331,7 @@ export async function stageImport(
     const root = join(base, 'skills');
     const staged = await stageImportTrees(sourceRoot, root, paths, parsed.skills, signal, parsed.localPath ?? repository);
     const repositoryReal = !parsed.localPath ? await realpath(repository) : '';
-    const describe = (file: string) => parsed.localPath ? file : relative(repository, file) || '.';
+    const describe = (file: string) => parsed.localPath ? file : relative(repository, file).split('\\').join('/') || '.';
     const issues = staged.issues.map(issue => ({ path: describe(issue.path), message: parsed.localPath ? issue.message : issue.message.replaceAll(repositoryReal, '.').replaceAll(repository, '.') }));
     const origins = Object.fromEntries(Object.entries(staged.origins).map(([file, original]) => [file, { ...original, path: describe(original.path) }]));
     await removeTemporary(checkout);

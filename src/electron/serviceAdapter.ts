@@ -3,10 +3,11 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createSkillsService } from '../main/service'
 import { parseImportSource, stageImport } from '../main/import'
-import { inside } from '../main/paths'
-import type { SkillsBridge } from '../shared/types'
+import { inside, samePath } from '../main/paths'
+import { getSyncStatus, runSyncOnce, writeSyncConfig } from '../main/sync'
+import type { SkillsBridge, SyncConfig } from '../shared/types'
 
-export function createBridgeService() {
+export function createBridgeService(onSyncConfigChanged?: () => void) {
   const service = createSkillsService()
   let recovery = service.recover()
   const ready = recovery
@@ -26,14 +27,14 @@ export function createBridgeService() {
       if (staged === previous) staged = undefined
     }
   }
-  const bridge: SkillsBridge = {
+  const bridge: Omit<SkillsBridge, 'platform' | 'onSkillsChanged'> = {
     acceptChanges: id => afterRecovery(() => service.acceptChanges(id)),
     bulk: (action, ids) => afterRecovery(() => service.bulk(action, ids)),
     restorePreview: () => afterRecovery(() => service.restorePreview()),
     restoreApply: previewId => afterRecovery(() => service.restoreApply(previewId)),
     async revealExport() {
       const saved = JSON.parse(await fs.readFile(path.join(service.paths.store, 'last-export.json'), 'utf8'));
-      if (typeof saved.path !== 'string' || path.dirname(saved.path) !== service.paths.home || !path.basename(saved.path).startsWith('Skills Manager Export-')) throw new Error('Invalid export path.');
+      if (typeof saved.path !== 'string' || !samePath(path.dirname(saved.path), service.paths.home) || !path.basename(saved.path).startsWith('Skills Manager Export-')) throw new Error('Invalid export path.');
       shell.showItemInFolder(saved.path);
     },
     async chooseFolder() {
@@ -90,7 +91,7 @@ export function createBridgeService() {
               return { skill, selected: (inside(localReal, skill.realPath) || entries.some(file => inside(localReal, file))) && (!parsed.skills.length || parsed.skills.includes('*') || parsed.skills.some(name => name.toLowerCase() === skill.name.toLowerCase())) }
             }))
             const hashes = new Set(matches.filter(match => match.selected).map(match => match.skill.contentHash))
-            if (roots.some(root => root && inside(root, localReal)) || matches.some(match => match.skill.realPath === localReal)) {
+            if (roots.some(root => root && inside(root, localReal)) || matches.some(match => samePath(match.skill.realPath, localReal))) {
               checkCancelled()
               return { ...preview, selectedSkillIds: preview.skills.filter(skill => hashes.has(skill.contentHash)).map(skill => skill.id) }
             }
@@ -129,12 +130,27 @@ export function createBridgeService() {
       await recovery
       const detail = await service.detail(id)
       shell.showItemInFolder(detail.canonicalPath)
-    }
+    },
+    syncStatus: () => afterRecovery(() => getSyncStatus(service.paths)),
+    async syncConfigure(config: Partial<SyncConfig>) {
+      await recovery
+      await writeSyncConfig(service.paths, config)
+      onSyncConfigChanged?.()
+      return getSyncStatus(service.paths)
+    },
+    syncNow: () => afterRecovery(() => runSyncOnce(service, { force: true })),
   }
-  return { bridge, ready, cleanup: async () => {
-    closing = true
-    importing?.abort()
-    await Promise.allSettled([...pendingImports])
-    await cleanup()
-  } }
+  const scheduledSync = () => afterRecovery(() => runSyncOnce(service))
+  return {
+    paths: service.paths,
+    bridge,
+    ready,
+    scheduledSync,
+    cleanup: async () => {
+      closing = true
+      importing?.abort()
+      await Promise.allSettled([...pendingImports])
+      await cleanup()
+    },
+  }
 }

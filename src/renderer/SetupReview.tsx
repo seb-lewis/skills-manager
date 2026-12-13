@@ -4,7 +4,7 @@ import { RadioGroup, RadioItem } from "./components/ui/radio-group";
 import { Tabs, TabsItem, TabsPanel } from "./components/ui/tabs";
 import { Button, AppAccordion } from "./AppControls";
 import { useId, useState } from "react";
-import { validName, sameName } from "../shared/validation";
+import { validName, sameName, isInsideDisplayPath, joinDisplayPath, hasDisplayPathSegment } from "../shared/validation";
 import type { Destination, ScannedSkill, SetupPreview } from "../shared/types";
 
 type Props = {
@@ -51,7 +51,7 @@ export function SetupReview({ preview, selected, onSelected, editedNames, onEdit
   const unavailable = preview.skills.filter(skill => !skill.external && skill.issues.length);
   const external = preview.skills.filter(skill => skill.external);
   function sourceLabel(group: ScannedSkill[]) {
-    return [...new Set(locations(group).map(path => destinations.find(destination => path.startsWith(`${destination.path}/`))?.name ?? (path.includes("/.codex/skills/") ? "Codex" : "Local folder")))].join(" · ");
+    return [...new Set(locations(group).map(path => destinations.find(destination => isInsideDisplayPath(destination.path, path))?.name ?? (hasDisplayPathSegment(path, ".codex/skills") ? "Codex" : "Local folder")))].join(" · ");
   }
   function choose(ids: string[], scope: string[]) {
     onSelected([...selected.filter(id => !scope.includes(id)), ...ids]);
@@ -87,8 +87,8 @@ export function SetupReview({ preview, selected, onSelected, editedNames, onEdit
     if (existing && !existing.enabled) return <AppAccordion className="setup-locations" title={<>File changes</>} triggerLabel={`File changes for ${first.name}`}><strong>Keep disabled stored copy</strong><code>{existing.canonicalPath}</code><strong>Remove duplicate entries</strong>{originals.map(file => <code key={file}>{file}</code>)}</AppAccordion>;
     const targetIds = [...new Set([...group.flatMap(skill => skill.destinations), ...targets, ...(existing?.destinations ?? [])])];
     const preferred = [...(existing?.sources.filter(source => source.replaced).map(source => source.path) ?? []), ...originals];
-    const links = targetIds.map(id => destinations.find(destination => destination.id === id)).filter((destination): destination is Destination => !!destination?.writable).map(destination => preferred.find(file => file.startsWith(`${destination.path}/`)) ?? `${destination.path}/${linkName}`).filter(file => !originals.includes(file));
-    return <AppAccordion className="setup-locations" title={<>File changes</>} triggerLabel={`File changes for ${first.name}`}><strong>{existing ? 'Use stored copy' : 'Copy to'}</strong><code>{existing?.canonicalPath ?? `${preview.storePath}/${linkName}`}</code><strong>Replace with links</strong>{originals.map(file => <code key={file}>{file}</code>)}{links.length > 0 && <><strong>Create links</strong>{links.map(file => <code key={file}>{file}</code>)}</>}</AppAccordion>;
+    const links = targetIds.map(id => destinations.find(destination => destination.id === id)).filter((destination): destination is Destination => !!destination?.writable).map(destination => preferred.find(file => isInsideDisplayPath(destination.path, file)) ?? joinDisplayPath(destination.path, linkName)).filter(file => !originals.includes(file));
+    return <AppAccordion className="setup-locations" title={<>File changes</>} triggerLabel={`File changes for ${first.name}`}><strong>{existing ? 'Use stored copy' : 'Copy to'}</strong><code>{existing?.canonicalPath ?? joinDisplayPath(preview.storePath, linkName)}</code><strong>Replace with links</strong>{originals.map(file => <code key={file}>{file}</code>)}{links.length > 0 && <><strong>Create links</strong>{links.map(file => <code key={file}>{file}</code>)}</>}</AppAccordion>;
   }
   return <>
     <div className="setup-sections"><Tabs size="compact" selectedIndex={selectedTab} onSelect={index => setSection(index === 0 ? 'new' : 'conflicts')} idPrefix={tabId} aria-label="Setup sections">

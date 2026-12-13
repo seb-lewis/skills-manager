@@ -29,7 +29,60 @@ export type BulkAction = 'enable' | 'disable' | 'delete' | 'keep';
 export interface BulkResult extends OperationResult { failedIds: string[] }
 export interface RestorePreview { previewId: string; backupPath: string; skills: { id: string; name: string; locations: string[]; preservedLocations: string[]; exportOnlyLocations: string[] }[]; issues: Issue[] }
 export interface RestoreResult extends OperationResult { backupPath: string }
+
+export interface SyncConfig {
+  enabled: boolean;
+  directory: string;
+  intervalSeconds: number;
+  deviceId?: string;
+}
+
+export interface SyncConflict {
+  key: string;
+  name: string;
+  kind: 'content' | 'edit-delete' | 'delete-edit';
+  localPath?: string;
+  conflictCopyName?: string;
+  conflictCopyId?: string;
+  message: string;
+}
+
+export interface SyncResult {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  directory?: string;
+  at: string;
+  pushed: string[];
+  pulled: string[];
+  updatedMetadata: string[];
+  deletedLocal: string[];
+  deletedRemote: string[];
+  conflicts: SyncConflict[];
+  issues: Issue[];
+  changed: boolean;
+}
+
+export interface SyncStatus {
+  config: SyncConfig;
+  configPath: string;
+  lastSyncAt?: string;
+  lastResult?: SyncResult;
+}
+
+export interface HeadlessSetupResult {
+  ok: boolean;
+  dryRun: boolean;
+  adopted: { name: string; linkName: string; destinations: string[] }[];
+  alreadyManaged: number;
+  skippedConflicts: { name: string; paths: string[] }[];
+  skippedIssues: Issue[];
+  skippedExternal: number;
+  issues: Issue[];
+}
+
 export interface SkillsBridge {
+  platform: string;
   bulk(action: BulkAction, ids: string[]): Promise<BulkResult>;
   restorePreview(): Promise<RestorePreview>;
   restoreApply(previewId: string): Promise<RestoreResult>;
@@ -53,4 +106,8 @@ export interface SkillsBridge {
   reveal(id: string): Promise<void>;
   browseMarketplace(): Promise<void>;
   cancelImport(): Promise<void>;
+  syncStatus(): Promise<SyncStatus>;
+  syncConfigure(config: Partial<SyncConfig>): Promise<SyncStatus>;
+  syncNow(): Promise<SyncResult>;
+  onSkillsChanged(listener: () => void): () => void;
 }

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { SkillsBridge } from '../shared/types'
 
 const bridge: SkillsBridge = {
+  platform: process.platform,
   acceptChanges: id => ipcRenderer.invoke('skills:acceptChanges', id),
   bulk: (action, ids) => ipcRenderer.invoke('skills:bulk', { action, ids }),
   restorePreview: () => ipcRenderer.invoke('skills:restorePreview'),
@@ -24,7 +25,15 @@ const bridge: SkillsBridge = {
   rescan: () => ipcRenderer.invoke('skills:rescan'),
   reveal: id => ipcRenderer.invoke('skills:reveal', id),
   browseMarketplace: () => ipcRenderer.invoke('skills:browseMarketplace'),
-  cancelImport: () => ipcRenderer.invoke('skills:cancelImport')
+  cancelImport: () => ipcRenderer.invoke('skills:cancelImport'),
+  syncStatus: () => ipcRenderer.invoke('skills:syncStatus'),
+  syncConfigure: config => ipcRenderer.invoke('skills:syncConfigure', config),
+  syncNow: () => ipcRenderer.invoke('skills:syncNow'),
+  onSkillsChanged: listener => {
+    const handler = () => listener()
+    ipcRenderer.on('skills:changed', handler)
+    return () => ipcRenderer.removeListener('skills:changed', handler)
+  },
 }
 
 contextBridge.exposeInMainWorld('skillsManager', bridge)

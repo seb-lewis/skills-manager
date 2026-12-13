@@ -1,23 +1,13 @@
-import { Button, RowMenu, AppDialog, AppAccordion } from "./AppControls";
-import { Sidebar, SidebarProvider, SidebarHeader, SidebarContent, SidebarFooter, SidebarMenu, SidebarMenuItem, SidebarMenuButton, SidebarMenuBadge, SidebarGroupLabel } from './components/ui/sidebar';
-import { Switch } from './components/ui/switch';
+import { Button, AppDialog, AppAccordion } from "./AppControls";
+import { Collection, DestinationIcon, needsRepair, hasActiveLinks } from "./Collection";
 import { Checkbox } from './components/ui/checkbox';
 import { Input } from './components/ui/input';
 import { DialogTitle } from './components/ui/dialog';
-import { MotionConfig, useReducedMotion } from 'motion/react';
+import { MotionConfig } from 'motion/react';
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Markdown from "react-markdown";
-import {
-  Search,
-  Plus,
-  Layers,
-  Settings,
-  X,
-  FolderOpen,
-  ArrowUpRight,
-  AlertCircle,
-} from "lucide-react";
+import { X, FolderOpen, ArrowUpRight } from "lucide-react";
 import type {
   BulkAction,
   RestorePreview,
@@ -27,6 +17,7 @@ import type {
   SkillDetail,
   SkillSummary,
   SkillsBridge,
+  SyncStatus,
 } from "../shared/types";
 import "./style.css";
 import { validName, sameName } from "../shared/validation";
@@ -39,7 +30,6 @@ declare global {
     skillsManager: SkillsBridge;
   }
 }
-type View = "All skills" | "Enabled" | "Disabled" | "Missing skills";
 type Review =
   | { kind: "import"; preview: ImportPreview }
   | { kind: "setup"; preview: SetupPreview };
@@ -52,11 +42,6 @@ function setupSelection(preview: Pick<SetupPreview, "skills" | "conflicts" | "ex
     .filter((skill) => !skill.external && !skill.issues.length && !conflictIds.has(skill.id) && (!skipExisting || !preview.existing.some(item => item.name === skill.name && item.contentHash === skill.contentHash)))
     .map((skill) => skill.id);
 }
-
-function needsRepair(skill: SkillSummary): boolean {
-  return skill.contentState === "ready" && skill.enabled && skill.issues.some((issue) => issue.message === "Some links are missing.");
-}
-function hasActiveLinks(skill: SkillSummary): boolean { return !skill.enabled && skill.linkedDestinations.length > 0; }
 
 function hasInvalidConflictNames(preview: Pick<SetupPreview, "skills" | "conflicts">, selected: string[], edited: Record<string, string>): boolean {
   const chosen = preview.skills.filter(skill => selected.includes(skill.id));
@@ -99,7 +84,6 @@ function updateSetupSelection(
 }
 
 function App() {
-  const reduceMotion = useReducedMotion();
   const [loaded, setLoaded] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
   const [restore, setRestore] = useState<RestorePreview | null>(null);
@@ -107,9 +91,6 @@ function App() {
   const importAttempt = useRef(0);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [destinations, setDestinations] = useState<Destination[]>([]);
-  const [view, setView] = useState<View>("All skills");
-  const [agent, setAgent] = useState("");
-  const [query, setQuery] = useState("");
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [locationDraft, setLocationDraft] = useState<{ skillId: string; destinationIds: string[] } | null>(null);
   const [dialog, setDialog] = useState<"import" | "setup" | "settings" | "restore" | "bulk-delete" | null>(
@@ -127,9 +108,16 @@ function App() {
   const detailOrigin = useRef<HTMLElement | null>(null);
   const [error, setError] = useState("");
   const [setupTargets, setSetupTargets] = useState<string[]>([]);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [syncDirectory, setSyncDirectory] = useState("");
+  const [syncEnabled, setSyncEnabled] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [retryAction, setRetryAction] = useState<(() => Promise<void>) | null>(null);
   const focusOrigin = useRef<HTMLElement | null>(null);
   const api = window.skillsManager;
+  const isMac = api.platform === "darwin";
+  const isWindows = api.platform === "win32";
+  const revealLabel = isMac ? "Reveal in Finder" : isWindows ? "Show in Explorer" : "Show in Files";
   async function run(action: () => Promise<void>, retry = action, rowId?: string) {
     if (rowId) setWorkingRows(ids => [...ids, rowId]); else setBusy(true);
     setError("");
@@ -150,9 +138,12 @@ function App() {
     return () => media.removeEventListener('change', update);
   }, []);
   useEffect(() => {
-    if (detail?.id) document.querySelector<HTMLButtonElement>('.detail-top button')?.focus();
+    if (detail?.id) {
+      document.querySelector('.detail')?.scrollTo(0, 0);
+      document.querySelector<HTMLButtonElement>(locationDraft ? '.location-editor [role="checkbox"]' : '.detail-top button')?.focus();
+    }
     else if (detailOrigin.current) { const origin = detailOrigin.current; detailOrigin.current = null; if (origin.isConnected) origin.focus(); }
-  }, [detail?.id]);
+  }, [detail?.id, locationDraft?.skillId]);
   async function refresh() {
     setSkills(await api.list());
   }
@@ -164,16 +155,10 @@ function App() {
     }, action);
   }
   useEffect(() => {
-    const shortcut = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key === 'k') {
-        event.preventDefault();
-        document.querySelector<HTMLInputElement>('input[aria-label="Search skills"]')?.focus();
-      }
-    };
-    window.addEventListener('keydown', shortcut);
     void run(async () => {
       await refresh();
       setLoaded(true);
+      void api.syncStatus().then(setSyncStatus).catch(cause => setError(String(cause)));
       const scan = await api.scan();
       setDestinations(scan.destinations);
       const defaultTargets = scan.destinations.filter((d) => d.writable).slice(0, 1).map((d) => d.id);
@@ -187,19 +172,23 @@ function App() {
       setTargets(savedTargets.length ? savedTargets : defaultTargets);
     });
     const focus = () => {
-      void api
-        .list()
-        .then(setSkills)
-        .catch((cause) => setError(String(cause)));
+      void api.list().then(setSkills).catch((cause) => setError(String(cause)));
+      void api.syncStatus().then(setSyncStatus).catch(cause => setError(String(cause)));
     };
+    const unsubscribeSync = api.onSkillsChanged(focus);
     window.addEventListener("focus", focus);
-    return () => { window.removeEventListener("focus", focus); window.removeEventListener('keydown', shortcut); };
+    return () => { unsubscribeSync(); window.removeEventListener("focus", focus); };
   }, []);
   useEffect(() => {
     const id = detail?.id;
     if (!id) return;
-    if (!skills.some(skill => skill.id === id)) {
+    const summary = skills.find(skill => skill.id === id);
+    if (!summary) {
       setDetail(current => current?.id === id ? null : current);
+      return;
+    }
+    if (detail.contentHash === summary.contentHash && detail.contentState === 'ready' && summary.contentState === 'ready') {
+      setDetail(current => current?.id === id ? { ...summary, markdown: current.markdown } : current);
       return;
     }
     let active = true;
@@ -211,8 +200,6 @@ function App() {
   useEffect(() => {
     setLocationDraft(current => current?.skillId === detail?.id && detail?.contentState === "ready" ? current : null);
   }, [detail?.id, detail?.contentState]);
-  useEffect(() => { setChosen([]); }, [query, view, agent]);
-  useEffect(() => { setChosen(ids => ids.filter(id => skills.some(skill => skill.id === id))); }, [skills]);
   function rememberFocus(element?: HTMLElement) {
     if (!document.querySelector('.modal[role="dialog"]')) focusOrigin.current = element ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   }
@@ -257,6 +244,7 @@ function App() {
   async function keepCurrentFiles(id: string) {
     const result = await api.acceptChanges(id);
     setSkills(result.skills);
+    if (!result.ok) throw new Error(result.issues.map(issue => issue.message).join('\n'));
     if (dialog === 'restore') setRestore(await api.restorePreview());
   }
   async function showRestore() {
@@ -280,8 +268,8 @@ function App() {
       // The current selection still applies for this session.
     }
   }
-  function openImport(event?: React.MouseEvent<HTMLButtonElement>) {
-    rememberFocus(event?.currentTarget);
+  function openImport(origin: HTMLElement) {
+    rememberFocus(origin);
     if (busy) return;
     importAttempt.current++;
     setRetryAction(null);
@@ -290,6 +278,46 @@ function App() {
     setSource("");
     setEditedNames({});
     setError("");
+  }
+  async function openSettings(origin?: HTMLElement) {
+    rememberFocus(origin);
+    setDialog("settings");
+    setError("");
+    await run(async () => {
+      const status = await api.syncStatus();
+      setSyncStatus(status);
+      setSyncDirectory(status.config.directory);
+      setSyncEnabled(status.config.enabled);
+    });
+  }
+  async function saveSyncConfig(nextEnabled = syncEnabled, nextDirectory = syncDirectory) {
+    const status = await api.syncConfigure({ enabled: nextEnabled, directory: nextDirectory.trim() });
+    setSyncStatus(status);
+    setSyncDirectory(status.config.directory);
+    setSyncEnabled(status.config.enabled);
+  }
+  async function chooseSyncFolder() {
+    const folder = await api.chooseFolder();
+    if (!folder) return;
+    setSyncDirectory(folder);
+    await saveSyncConfig(syncEnabled, folder);
+  }
+  async function triggerSyncNow(saveDraft = true) {
+    setSyncing(true);
+    try {
+      if (saveDraft && syncStatus && (syncDirectory.trim() !== syncStatus.config.directory || syncEnabled !== syncStatus.config.enabled)) {
+        await saveSyncConfig(syncEnabled, syncDirectory);
+      }
+      const result = await api.syncNow();
+      setSkills(await api.list());
+      const status = await api.syncStatus();
+      setSyncStatus(status);
+      if (!result.ok) {
+        throw new Error(result.issues.map(issue => `${issue.path}: ${issue.message.replace(/^Error:\s*/, '')}`).join('\n') || 'Sync failed.');
+      }
+    } finally {
+      setSyncing(false);
+    }
   }
   async function showSetup(origin?: HTMLElement) {
     rememberFocus(origin);
@@ -370,23 +398,17 @@ function App() {
     setDialog(null);
     setReview(null);
   }
-  const hasMissingSkills = skills.some(skill => skill.contentState === "missing");
-  function changeView(next: View) {
-    setView(next);
-    setDetail(null);
-    setQuery("");
-    setAgent("");
+  const detailRequest = useRef(0);
+  async function openDetail(skill: SkillSummary, origin: HTMLElement, edit = false) {
+    const request = ++detailRequest.current;
+    try {
+      const next = await api.detail(skill.id);
+      if (request !== detailRequest.current) return;
+      detailOrigin.current = origin;
+      setDetail(next);
+      setLocationDraft(edit && next.contentState === 'ready' ? { skillId: next.id, destinationIds: next.destinations } : null);
+    } catch (cause) { if (request === detailRequest.current) setError(String(cause)); }
   }
-  const filtered = skills.filter(
-    (s) =>
-      (view === "Missing skills" ? s.contentState === "missing"
-        : view === "All skills" ? s.contentState !== "missing"
-          : s.contentState === "ready" && s.enabled === (view === "Enabled")) &&
-      (!agent || s.destinations.includes(agent)) &&
-      `${s.name} ${s.description} ${s.sources.map((source) => source.repository ?? source.path).join(" ")}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
   const destinationName = (id: string) =>
     destinations.find((d) => d.id === id)?.name ?? id;
   const flip = (values: string[], id: string) =>
@@ -394,124 +416,21 @@ function App() {
       ? values.filter((value) => value !== id)
       : [...values, id];
   return (
-    <SidebarProvider className="app-shell h-dvh min-h-0 p-2 gap-2" width="212px" mobileBreakpoint={0} persist={false} shortcut={null}>
-      <Sidebar collapsible="none" bordered={false} rail={false} className="app-sidebar" inert={dialog !== null || deleting !== null || !!(compact && detail)}>
-        <SidebarHeader className="brand flex-row"><span className="brand-symbol" aria-hidden="true"><Layers size={18} /></span><span>Skills Manager</span></SidebarHeader>
-        <SidebarContent>
-          <nav aria-label="Collection"><SidebarMenu>
-            {(["All skills", "Enabled", "Disabled", "Missing skills"] satisfies View[]).filter(item => item !== "Missing skills" || hasMissingSkills).map(item => <SidebarMenuItem key={item}>
-              <SidebarMenuButton isActive={view === item} dot={item === 'Disabled' ? 'ring' : 'filled'} onClick={() => changeView(item)}>{item}</SidebarMenuButton>
-              <SidebarMenuBadge aria-hidden="true">{skills.filter(skill => item === "All skills" && skill.contentState !== "missing" || item === "Enabled" && skill.contentState === "ready" && skill.enabled || item === "Disabled" && skill.contentState === "ready" && !skill.enabled || item === "Missing skills" && skill.contentState === "missing").length}</SidebarMenuBadge>
-            </SidebarMenuItem>)}
-          </SidebarMenu></nav>
-          <SidebarGroupLabel className="destination-label">Destinations</SidebarGroupLabel>
-          <SidebarMenu>
-            <SidebarMenuItem><SidebarMenuButton icon={Layers} isActive={!agent} aria-current={undefined} aria-pressed={!agent} onClick={() => setAgent("")}>All destinations</SidebarMenuButton></SidebarMenuItem>
-            {destinations.filter(d => d.writable).map(d => <SidebarMenuItem key={d.id}><SidebarMenuButton icon={FolderOpen} isActive={agent === d.id} aria-current={undefined} aria-pressed={agent === d.id} onClick={() => setAgent(d.id)}>{d.name}</SidebarMenuButton></SidebarMenuItem>)}
-          </SidebarMenu>
-        </SidebarContent>
-        <SidebarFooter><SidebarMenu>
-          <SidebarMenuItem><SidebarMenuButton icon={FolderOpen} onClick={event => void showSetup(event.currentTarget)}>Setup</SidebarMenuButton></SidebarMenuItem>
-          <SidebarMenuItem><SidebarMenuButton icon={Settings} onClick={event => { rememberFocus(event.currentTarget); setDialog("settings"); }}>Settings</SidebarMenuButton></SidebarMenuItem>
-        </SidebarMenu></SidebarFooter>
-      </Sidebar>
-      <main className="collection" inert={dialog !== null || deleting !== null || !!(compact && detail)} aria-busy={busy}>
-        <header className="toolbar">
-          <div>
-            <h1>{view}</h1>
-          </div>
-          {view !== "Missing skills" && <Button variant="secondary" disabled={busy} onClick={openImport}>
-            <Plus size={16} />
-            Import
-          </Button>}
-        </header>
-        <label className="search">
-          <Search size={17} />
-          <Input
-            aria-label="Search skills" className="border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
-            placeholder="Search skills"
-            disabled={busy}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {query ? <Button className="clear-search" aria-label="Clear search" disabled={busy} onClick={() => setQuery("")}><X size={16} /></Button> : <kbd>⌘ K</kbd>}
-        </label>
-        {error && !dialog && !deleting && (
-          <ErrorNotice message={error} locations={destinations} busy={busy} onRetry={() => void retryFailedAction()} />
-        )}
-        {chosen.length > 0 && <div className="bulk-bar" aria-label="Selected skills">
-          <span role="status">{chosen.length} selected</span>
-          <Button disabled={busy || chosen.some(id => skills.find(skill => skill.id === id)?.contentState !== 'ready')} onClick={() => void run(() => bulkAction('enable'))}>Enable</Button>
-          <Button disabled={busy} onClick={() => void run(() => bulkAction('disable'))}>Disable</Button>
-          {chosen.some(id => skills.find(skill => skill.id === id)?.contentState === 'changed') && <Button disabled={busy || chosen.some(id => !['ready', 'changed'].includes(skills.find(skill => skill.id === id)?.contentState ?? ''))} onClick={() => void run(() => bulkAction('keep'))}>Keep current files</Button>}
-          <Button variant="ghost" className="danger-text text-red-400" disabled={busy} onClick={event => { rememberFocus(event.currentTarget); setError(""); setDialog('bulk-delete'); }}>Delete</Button>
-          <Button className="clear-selection" disabled={busy} aria-label="Clear selection" onClick={() => setChosen([])}><X size={16} /></Button>
-        </div>}
-        {filtered.length > 0 && <>
-        <div className="list-heading">
-          <label className="select-all"><Checkbox aria-label="Select all visible skills" disabled={busy || !filtered.length} checked={!!filtered.length && filtered.every(skill => chosen.includes(skill.id))} aria-checked={chosen.length > 0 && !filtered.every(skill => chosen.includes(skill.id)) ? "mixed" : undefined} className={chosen.length > 0 && !filtered.every(skill => chosen.includes(skill.id)) ? "selection-partial" : undefined} onCheckedChange={checked => setChosen(checked ? filtered.map(skill => skill.id) : [])} /><span>Skill</span></label>
-          {view !== "Missing skills" && <span>Enabled</span>}
-        </div>
-        <div className="skill-list">
-          {filtered.map((skill) => (
-            <article
-              className={`skill-row ${detail?.id === skill.id ? "current" : ""} ${chosen.includes(skill.id) ? "is-selected" : ""}`}
-              key={skill.id}
-            >
-              <label className="row-checkbox"><Checkbox aria-label={`Select ${skill.name}`} disabled={busy} checked={chosen.includes(skill.id)} onCheckedChange={() => setChosen(ids => flip(ids, skill.id))} /></label>
-              <Button
-                disabled={busy}
-                aria-label={`Open ${skill.name}`}
-                variant="ghost" className="skill-select h-auto text-foreground"
-                onClick={event => { detailOrigin.current = event.currentTarget; void api.detail(skill.id).then(setDetail).catch(cause => setError(String(cause))); }}
-              >
-                <span className="skill-symbol" aria-hidden="true">
-                  {skill.name.slice(0, 1).toUpperCase()}
-                </span>
-                <span className="skill-copy">
-                  <strong>{skill.name}</strong>
-                  <span>{skill.description}</span>
-                  {hasActiveLinks(skill) && <span className="content-status">Active links</span>}
-                  <span className="destinations">
-                    {skill.destinations.map((id) => (
-                      <span key={id}>{destinationName(id)}</span>
-                    ))}
-                  </span>
-                </span>
-                {skill.contentState === "ready" && skill.issues.length > 0 && (
-                  <AlertCircle className="issue-icon" size={16} />
-                )}
-              </Button>
-              {skill.contentState === "ready" ? <Switch label={`${skill.enabled ? "Disable" : "Enable"} ${skill.name}`} checked={skill.enabled} thumbTransition={reduceMotion ? { duration: 0 } : undefined}
-                disabled={busy} aria-busy={workingRows.includes(skill.id) || undefined} className="skill-toggle [&>span]:sr-only px-1"
-                onToggle={() => { if (!workingRows.includes(skill.id)) void toggle(skill); }} /> : <span className="unavailable-status">{skill.contentState === "missing" ? "Files missing" : skill.contentState === "changed" ? "Files changed" : "Files need review"}</span>}
-              <RowMenu label={`Actions for ${skill.name}`} actions={[
-                ...(skill.contentState === 'changed' ? [{ label: 'Keep current files', disabled: busy, onSelect: () => void run(() => keepCurrentFiles(skill.id)) }] : []),
-                ...(needsRepair(skill) ? [{ label: 'Repair', disabled: busy, onSelect: () => void toggle(skill, true) }] : []),
-                ...(hasActiveLinks(skill) ? [{ label: 'Remove active links', disabled: busy, onSelect: () => void removeActiveLinks(skill.id) }] : []),
-                ...(skill.contentState !== 'missing' ? [{ label: 'Reveal in Finder', onSelect: () => void run(() => api.reveal(skill.id)) }] : []),
-                { label: skill.contentState === 'missing' ? 'Remove from collection' : 'Delete skill', destructive: true, disabled: busy,
-                  onSelect: origin => { rememberFocus(origin ?? undefined); setDeleting(skill); } },
-              ]} />
-            </article>
-          ))}
-        </div>
-        </>}
-        {loaded && !filtered.length && (
-          <div className="empty">
-            <Layers size={32} />
-            <h2>{query || agent ? "No matching skills" : !skills.length ? "Bring your skills together" : `No ${view.toLowerCase()}`}</h2>
-            {!skills.length ? <>
-              <Button variant="secondary" disabled={busy} onClick={event => void showSetup(event.currentTarget)}><FolderOpen size={16} />Review existing skills</Button>
-              <Button disabled={busy} onClick={openImport}><Plus size={16} />Import skills</Button>
-            </> : <Button disabled={busy} onClick={() => { setQuery(""); setAgent(""); setView("All skills"); }}>Show all skills</Button>}
-          </div>
-        )}
-        <footer aria-live="polite">
-          {!loaded ? "Loading…" : filtered.length} {filtered.length === 1 ? "skill" : "skills"}
-          {busy && <span role="status">Working…</span>}
-        </footer>
-      </main>
+    <div className={isWindows ? "app-frame is-windows" : "app-frame"}>
+    {isWindows && <div className="win-titlebar" aria-hidden="true" />}
+    <div className="app-shell">
+      <Collection skills={skills} destinations={destinations} loaded={loaded} busy={busy} workingRows={workingRows}
+        inert={dialog !== null || deleting !== null || !!(compact && detail)} detailId={detail?.id}
+        chosen={chosen} setChosen={setChosen} syncStatus={syncStatus} syncing={syncing} revealLabel={revealLabel}
+        notice={error && !dialog && !deleting && !(compact && detail) && <ErrorNotice message={error} locations={destinations} busy={busy} onRetry={() => void retryFailedAction()} />}
+        onSettings={openSettings} onSync={() => void run(() => triggerSyncNow(false))} onSetup={showSetup} onImport={openImport}
+        onOpen={openDetail} onToggle={toggle} onKeep={id => void run(() => keepCurrentFiles(id))}
+        onRemoveLinks={removeActiveLinks} onReveal={id => void run(() => api.reveal(id))}
+        onDelete={(skill, origin) => { rememberFocus(origin); setError(''); setDeleting(skill); }}
+        onBulk={(action, origin) => {
+          if (action === 'delete') { rememberFocus(origin); setError(''); setDialog('bulk-delete'); }
+          else void run(() => bulkAction(action));
+        }} />
       {detail && <>
         {compact && <div className="detail-backdrop" onClick={() => setDetail(null)} aria-hidden="true" />}
         <aside className="detail" role={compact ? "dialog" : undefined} aria-modal={compact || undefined} aria-label="Skill details" onKeyDown={event => {
@@ -525,20 +444,18 @@ function App() {
             </Button>
           </div>
           <div className="detail-content">
-            <div className="detail-symbol">
-              {detail.name.slice(0, 1).toUpperCase()}
-            </div>
+            {compact && error && !dialog && !deleting && <ErrorNotice message={error} locations={destinations} busy={busy} onRetry={() => void retryFailedAction()} />}
             <h2>{detail.name}</h2>
             {detail.contentState !== "ready" && <p className="content-status">{detail.contentState === "missing" ? "Skill folder is missing." : detail.contentState === "changed" ? "Skill files changed." : "Skill files need review."}</p>}
             {needsRepair(detail) && <p className="content-status">Some links are missing.</p>}
-            <p className="description">{detail.description}</p>
-            <div className="detail-actions">
+            {!locationDraft && <p className="description">{detail.description}</p>}
+            {!locationDraft && <div className="detail-actions">
               {detail.contentState === 'changed' && <Button disabled={busy} onClick={() => void run(() => keepCurrentFiles(detail.id))}>Keep current files</Button>}
               {needsRepair(detail) && <Button disabled={busy} onClick={() => void toggle(detail, true)}>Repair</Button>}
               {hasActiveLinks(detail) && <Button disabled={busy} onClick={() => void removeActiveLinks(detail.id)}>Remove active links</Button>}
               {detail.contentState !== "missing" && <Button onClick={() => void run(() => api.reveal(detail.id))}>
                 <FolderOpen size={15} />
-                Reveal in Finder
+                {revealLabel}
               </Button>}
               <Button
                 variant="ghost" className="danger-text text-red-400"
@@ -546,7 +463,7 @@ function App() {
               >
                 {detail.contentState === "missing" ? "Remove from collection" : "Delete"}
               </Button>
-            </div>
+            </div>}
             {(detail.destinations.length > 0 || detail.contentState === "ready") && <div className="locations-heading">
               <h3>Destinations</h3>
               {detail.contentState === "ready" && locationDraft?.skillId !== detail.id && <Button disabled={busy} onClick={() => setLocationDraft({ skillId: detail.id, destinationIds: detail.destinations.filter(id => destinations.some(destination => destination.id === id && destination.writable)) })}>Edit locations</Button>}
@@ -554,7 +471,7 @@ function App() {
             {locationDraft?.skillId === detail.id && detail.contentState === "ready" ? <div className="location-editor">
               {destinations.filter(destination => destination.writable).map(destination => <label key={destination.id}>
                 <Checkbox disabled={busy} checked={locationDraft.destinationIds.includes(destination.id)} onCheckedChange={() => setLocationDraft(current => current?.skillId === detail.id ? { ...current, destinationIds: flip(current.destinationIds, destination.id) } : current)} />
-                {destination.name}
+                <DestinationIcon id={destination.id} />{destination.name}
               </label>)}
               <div className="location-actions">
                 <Button disabled={busy} onClick={() => setLocationDraft(null)}>Cancel</Button>
@@ -562,7 +479,7 @@ function App() {
               </div>
             </div> : detail.destinations.map((id) => (
               <div className="destination-detail" key={id}>
-                <span>{destinationName(id)}</span>
+                <span><DestinationIcon id={id} />{destinationName(id)}</span>
                 <small>
                   {detail.linkedDestinations.includes(id)
                     ? "Linked"
@@ -632,9 +549,65 @@ function App() {
                           checked={targets.includes(d.id)}
                           onCheckedChange={() => updateTargets(flip(targets, d.id))}
                         />
-                        {d.name}
+                        <DestinationIcon id={d.id} />{d.name}
                       </label>
                     ))}
+                </div>
+                <h3>Sync</h3>
+                <div className="sync-settings">
+                  <label className="sync-toggle">
+                    <Checkbox
+                      disabled={busy || syncing}
+                      checked={syncEnabled}
+                      onCheckedChange={checked => {
+                        const next = checked === true;
+                        setSyncEnabled(next);
+                        if (!next || syncDirectory.trim()) void run(() => saveSyncConfig(next, syncDirectory));
+                      }}
+                    />
+                    Automatic sync
+                  </label>
+                  <label className="field-label" htmlFor="sync-directory">Shared folder</label>
+                  <div className="sync-folder-row">
+                    <Input
+                      id="sync-directory"
+                      disabled={busy || syncing}
+                      placeholder={isWindows ? "C:\\Users\\you\\Sync\\skills-manager" : "/Users/you/Sync/skills-manager"}
+                      value={syncDirectory}
+                      onChange={event => setSyncDirectory(event.target.value)}
+                    />
+                    <Button disabled={busy || syncing} onClick={() => void run(chooseSyncFolder)}>Choose folder</Button>
+                  </div>
+                  <div className="sync-actions">
+                    {syncStatus && (syncDirectory.trim() !== syncStatus.config.directory || syncEnabled !== syncStatus.config.enabled) && (
+                      <Button variant="secondary" disabled={busy || syncing} onClick={() => void run(() => saveSyncConfig(syncEnabled, syncDirectory))}>Save</Button>
+                    )}
+                    <Button disabled={busy || syncing || !syncDirectory.trim()} onClick={() => void run(triggerSyncNow)}>{syncing ? "Syncing…" : "Sync now"}</Button>
+                  </div>
+                  {syncStatus?.lastResult && syncStatus.lastResult.conflicts.length > 0 && (
+                    <AppAccordion className="review-notices" title={<>Sync conflicts ({syncStatus.lastResult.conflicts.length})</>}>
+                      <ul>
+                        {syncStatus.lastResult.conflicts.map((conflict, index) => (
+                          <li key={`sync-conflict-${index}`}>
+                            <strong>{conflict.name}</strong>
+                            <small>{conflict.message}</small>
+                          </li>
+                        ))}
+                      </ul>
+                    </AppAccordion>
+                  )}
+                  {syncStatus?.lastResult && syncStatus.lastResult.issues.length > 0 && (
+                    <AppAccordion className="review-notices" title={<>Sync issues ({syncStatus.lastResult.issues.length})</>}>
+                      <ul>
+                        {syncStatus.lastResult.issues.map((issue, index) => (
+                          <li key={`sync-issue-${index}`}>
+                            <strong>{issue.message}</strong>
+                            <code>{issue.path}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    </AppAccordion>
+                  )}
                 </div>
                 <div className="settings-actions"><Button disabled={busy || !skills.length} onClick={() => void showRestore()}>Undo setup…</Button><Button disabled={busy} onClick={() => void run(async () => { await api.rescan(); await refresh(); })}>Rescan skills</Button></div>
               </>
@@ -824,7 +797,7 @@ function App() {
                               checked={targets.includes(d.id)}
                               onCheckedChange={() => updateTargets(flip(targets, d.id))}
                             />
-                            {d.name}
+                            <DestinationIcon id={d.id} />{d.name}
                           </label>
                         ))}
                     </div>
@@ -892,7 +865,8 @@ function App() {
             )}
             </>}
       </AppDialog>
-    </SidebarProvider>
+    </div>
+    </div>
   );
 }
 
