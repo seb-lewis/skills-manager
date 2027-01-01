@@ -29,7 +29,7 @@ export function createBridgeService(onSyncConfigChanged?: () => void, onChanged 
       if (staged === previous) staged = undefined
     }
   }
-  const bridge: Omit<SkillsBridge, 'platform' | 'onSkillsChanged'> = {
+  const bridge: Omit<SkillsBridge, 'platform' | 'onSkillsChanged' | 'usage' | 'onUsageChanged'> = {
     devices: devices.list,
     connectDevice: input => afterRecovery(() => devices.connect(input)),
     removeDevice: id => afterRecovery(() => devices.remove(id)),

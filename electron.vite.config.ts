@@ -6,7 +6,7 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
-    build: { rollupOptions: { input: resolve('src/electron/index.ts') } }
+    build: { rollupOptions: { input: { index: resolve('src/electron/index.ts'), usageWorker: resolve('src/main/usageWorker.ts') } } }
   },
   preload: {
     plugins: [externalizeDepsPlugin()],

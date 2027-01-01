@@ -3,6 +3,12 @@ import type { SkillsBridge } from '../shared/types'
 
 const bridge: SkillsBridge = {
   platform: process.platform,
+  usage: () => ipcRenderer.invoke('skills:usage'),
+  onUsageChanged: listener => {
+    const handler = () => listener()
+    ipcRenderer.on('skills:usageChanged', handler)
+    return () => ipcRenderer.removeListener('skills:usageChanged', handler)
+  },
   devices: () => ipcRenderer.invoke('skills:devices'),
   connectDevice: input => ipcRenderer.invoke('skills:connectDevice', input),
   removeDevice: id => ipcRenderer.invoke('skills:removeDevice', id),

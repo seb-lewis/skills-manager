@@ -5,11 +5,13 @@ import {
   FolderOpen, Layers, ArrowLeftRight, LayoutGrid, LoaderCircle, Plus, RefreshCw,
   Search, Settings, X,
 } from 'lucide-react';
-import type { BulkAction, SkillSummary, SyncStatus } from '../shared/types';
+import type { BulkAction, SkillSummary, SyncStatus, UsageReport } from '../shared/types';
 import { Button, RowMenu } from './AppControls';
 import { DeviceIcon, deviceSummary, everywhere, harnessSummary, hasTarget, onDevice, onHarness, type Harness, type SyncDevice } from './Assignment';
 import { Checkbox } from './components/ui/checkbox';
 import { Switch } from './components/ui/switch';
+import { Tooltip } from './components/ui/tooltip';
+import { readCount } from './Usage';
 
 type View = 'all' | 'exceptions' | 'review' | `device:${string}`;
 export function needsRepair(skill: SkillSummary) {
@@ -33,6 +35,7 @@ interface CollectionProps {
   skills: SkillSummary[];
   devices: SyncDevice[];
   harnesses: Harness[];
+  usage: UsageReport | null;
   loaded: boolean;
   busy: boolean;
   workingRows: string[];
@@ -58,10 +61,10 @@ interface CollectionProps {
 }
 
 export function Collection(props: CollectionProps) {
-  const { skills, devices, harnesses, loaded, busy, workingRows, inert, chosen, setChosen, syncStatus, syncing } = props;
+  const { skills, devices, harnesses, usage, loaded, busy, workingRows, inert, chosen, setChosen, syncStatus, syncing } = props;
   const [view, setView] = useState<View>('all');
   const [query, setQuery] = useState('');
-  const [descending, setDescending] = useState(false);
+  const [sort, setSort] = useState<{ by: 'name' | 'reads'; descending: boolean }>({ by: 'name', descending: false });
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const anchor = useRef<string | null>(null);
@@ -89,14 +92,25 @@ export function Collection(props: CollectionProps) {
     const rank = (name: string) => name === term ? 0 : name.startsWith(term) ? 1 : words.every(w => name.includes(w)) ? 2 : 3;
     return index
       .filter(({ skill, text }) => inView(skill, view, harnesses, devices) && words.every(word => text.includes(word)))
-      .sort((a, b) => rank(a.name) - rank(b.name) || (descending ? -1 : 1) * collator.compare(a.name, b.name))
+      .sort((a, b) => {
+        const direction = sort.descending ? -1 : 1;
+        if (sort.by === 'name') return rank(a.name) - rank(b.name) || direction * collator.compare(a.name, b.name);
+        const left = readCount(usage, a.skill.id), right = readCount(usage, b.skill.id);
+        // Unknown counts stay last in both directions.
+        const byReads = left === undefined || right === undefined
+          ? Number(left === undefined) - Number(right === undefined) : direction * (left - right);
+        return byReads || rank(a.name) - rank(b.name) || collator.compare(a.name, b.name);
+      })
       .map(item => item.skill);
-  }, [index, query, view, harnesses, devices, descending]);
+  }, [index, query, view, harnesses, devices, sort, usage]);
   const selected = filtered.filter(s => chosen.includes(s.id));
   const allSelected = selected.length > 0 && selected.length === filtered.length;
   const syncIssue = syncStatus?.lastResult && (!syncStatus.lastResult.ok || syncStatus.lastResult.conflicts.length > 0);
   const canSync = !!syncStatus?.config.directory;
   const syncLabel = syncIssue ? 'Sync issues' : syncing ? 'Syncing…' : 'Sync now';
+  const usagePending = !usage || usage.scanning;
+  const sortBy = (by: 'name' | 'reads') => setSort(current => ({ by, descending: current.by === by ? !current.descending : by === 'reads' }));
+  const sortArrow = sort.descending ? <ArrowDown size={13} /> : <ArrowUp size={13} />;
   const selectAll = () => setChosen(filtered.map(skill => skill.id));
   useEffect(() => {
     setChosen([]);
@@ -213,9 +227,20 @@ export function Collection(props: CollectionProps) {
             <Button variant="ghost" className="danger-text text-red-400" disabled={busy || selected.some(s => s.contentState === 'missing')} onClick={e => props.onBulk('delete', e.currentTarget)}>Delete</Button>
             <Button variant="ghost" aria-label="Clear selection" onClick={() => setChosen([])}><X size={15} /></Button>
           </div> : <>
-            <button className="sort-button" onClick={() => setDescending(!descending)} aria-label={descending ? 'Sort A to Z' : 'Sort Z to A'}>
-              Skill {descending ? <ArrowDown size={13} /> : <ArrowUp size={13} />}<span aria-live="polite">{filtered.length}</span>
+            <button className="sort-button" onClick={() => sortBy('name')} aria-label={sort.by === 'name' && !sort.descending ? 'Skill, sort Z to A' : 'Skill, sort A to Z'}>
+              Skill {sort.by === 'name' && sortArrow}<span aria-live="polite">{filtered.length}</span>
             </button>
+            <Tooltip side="bottom" className="max-w-64 [overflow-wrap:anywhere]" content={<>
+              Recorded skill reads and activations on this computer, including audits.
+              {!!usage?.sources.length && <><br />{usage.sources.join(' · ')}</>}
+              {usage?.error && <><br />{usage.error}</>}
+            </>}>
+              <button className="sort-button reads-heading" aria-busy={usagePending} onClick={() => sortBy('reads')}
+                aria-label={sort.by !== 'reads' || !sort.descending ? 'Reads, sort most first' : 'Reads, sort fewest first'}>
+                {usagePending ? <LoaderCircle size={12} className="spin" /> : usage.error ? <AlertCircle size={12} /> : null}
+                Reads{sort.by === 'reads' && sortArrow}
+              </button>
+            </Tooltip>
             <span className="dest-heading">Sync to</span>
             <span className="enabled-heading">Enabled</span>
           </>}
@@ -231,6 +256,7 @@ export function Collection(props: CollectionProps) {
             const missing = skill.contentState === 'missing';
             const ready = skill.contentState === 'ready';
             const assignment = skill.assignment ?? everywhere;
+            const reads = readCount(usage, skill.id);
             const onDevices = deviceSummary(assignment, devices);
             const onHarnesses = harnessSummary(assignment, harnesses);
             const onlyDevice = assignment.deviceIds && devices.filter(d => onDevice(assignment, d.id));
@@ -255,6 +281,10 @@ export function Collection(props: CollectionProps) {
                 <strong>{skill.name}</strong>
                 {skill.description && <span>{skill.description}</span>}
               </button>
+              <div className="row-reads">
+                {reads !== undefined ? <>{reads.toLocaleString()}<span className="sr-only"> reads</span></>
+                  : !usagePending && <><span aria-hidden="true">–</span><span className="sr-only">Reads unavailable</span></>}
+              </div>
               <div className="row-destinations">
                 {changed ? <button className="quick-fix" disabled={blocked} onClick={() => props.onKeep(skill.id)}><Check size={14} />Keep current files</button>
                 : !ready ? <button className="quick-fix" onClick={e => open(e.currentTarget)}><AlertCircle size={14} />{missing ? 'Files missing' : 'Files need review'}</button>

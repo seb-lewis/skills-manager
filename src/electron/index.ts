@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu, session, nativeTheme } from 'electro
 import { mkdirSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { trackUsage } from './usage'
 import { createBridgeService } from './serviceAdapter'
 import { isHeadlessArgs, runHeadless } from '../main/headless'
 import { createSyncScheduler, isAutoSyncEnabled, normalizeSyncConfig, readSyncConfig } from '../main/sync'
@@ -187,7 +188,13 @@ if (headless) {
     hasDevices = (await devices.list()).length > 0
     void ready.then(devices.schedule).catch(() => undefined)
     resolvedPaths = paths
-    cleanupBridge = cleanup
+    const usage = trackUsage(paths.home, () => {
+      if (window && !window.isDestroyed()) window.webContents.send('skills:usageChanged')
+    })
+    cleanupBridge = async () => {
+      await usage.stop()
+      await cleanup()
+    }
     // Bridge calls retain the recovery error until a rescan retries it.
     void ready.catch(() => undefined)
     // All IPC calls and scheduled syncs share one queue so no scan or sync observes an unfinished write.
@@ -213,6 +220,7 @@ if (headless) {
         })
       })
     }
+    register('usage', async () => usage.get())
     register('devices', () => bridge.devices())
     register('connectDevice', async value => {
       const result = await bridge.connectDevice(deviceInput(value))
