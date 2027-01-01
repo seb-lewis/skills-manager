@@ -115,7 +115,17 @@ export interface HeadlessSetupResult {
   issues: Issue[];
 }
 
+export interface SkillUsage { reads: number; days: number; lastRead?: string; byAgent: Record<string, number> }
+export interface UsageReport {
+  skills: Record<string, SkillUsage>;
+  scanning: boolean;
+  error?: string;
+  sources: string[];
+}
+
 export interface SkillsBridge {
+  usage(): Promise<UsageReport>;
+  onUsageChanged(listener: () => void): () => void;
   platform: string;
   devices(): Promise<RemoteDevice[]>;
   connectDevice(input: DeviceInput): Promise<RemoteDevice[]>;

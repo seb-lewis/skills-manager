@@ -5,6 +5,7 @@
 @source "./lib";
 @source "./main.tsx";
 @source "./Collection.tsx";
+@source "./Usage.tsx";
 @source "./DestinationIcons.tsx";
 @source "./AppControls.tsx";
 @source "./DeviceSettings.tsx";
@@ -114,6 +115,10 @@ a:hover { text-decoration: underline; }
 .detail-content { padding: 20px 22px 28px; }
 .detail h2 { overflow-wrap: anywhere; font-size: 19px; line-height: 25px; letter-spacing: -.35px; }
 .description { color: var(--muted); font-size: 13px; line-height: 20px; margin-top: 12px; }
+.detail-usage { margin-top: 12px; color: var(--muted); font-size: 12px; }
+.detail-usage ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.detail-usage li { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.detail-usage li > span:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; }
 .detail-actions button, .location-actions button { min-height: 28px; padding: 4px 8px; font-size: 12px; }
 .detail-actions .danger-text { box-shadow: none; background: transparent; }

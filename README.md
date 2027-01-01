@@ -73,6 +73,14 @@ New imports default to every device and harness. Open **Devices** to restrict a 
 
 The desktop app pushes enabled skills on connection, after changes, and periodically while running, including in background mode. Accept changed files with **Keep current files** before publishing them. Check **Settings → Devices** for errors and retry. Removing a device needs a connection to unlink managed entries. Device addresses and assignments stay on the controller.
 
+## Skill reads
+
+Click **Reads** to sort by recorded use. Open a skill to see the last read, number of distinct days, and counts by agent. A zero means no recorded reads. Bulk audits count too.
+
+While running, Skills Manager checks local Codex sessions (including compressed archives), Claude Code projects, Pi sessions, OpenCode tool records, and Antigravity CLI and T3 read events every minute. It matches managed paths and named skill activations, including disabled skills with history. It counts each skill once per recorded tool call and skips recognized failures. Unlogged reads, unsupported shell expressions, deleted history before the first scan, and activity on other devices may be missing.
+
+The background index in `~/.skills-manager/reads.sqlite` keeps skill IDs, agent names, timestamps, hashed event identifiers and scan checkpoints. It stores no chat text or command output. Counts stay local.
+
 ## Audit skills
 
 Choose **Settings → Copy audit prompt** and paste it into an agent with local file access. The prompt references the managed skills directory, catalog and device configuration. It asks for a read-only conflict report with file and line references.

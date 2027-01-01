@@ -2,6 +2,7 @@ import { Button, AppDialog, AppAccordion } from "./AppControls";
 import { Collection, needsRepair, hasActiveLinks } from "./Collection";
 import { AssignmentFields, everywhere, hasTarget, localTargets, onDevice, syncDevices, syncHarnesses } from "./Assignment";
 import { DeviceSettings } from "./DeviceSettings";
+import { SkillReads } from "./Usage";
 import { DestinationIcon, DestinationIconPicker } from "./DestinationIcons";
 import { Checkbox } from './components/ui/checkbox';
 import { Input } from './components/ui/input';
@@ -23,6 +24,7 @@ import type {
   SkillSummary,
   SkillsBridge,
   SyncStatus,
+  UsageReport,
 } from "../shared/types";
 import "./style.css";
 import { validName, sameName } from "../shared/validation";
@@ -93,6 +95,7 @@ function App() {
   const [restoredPath, setRestoredPath] = useState("");
   const importAttempt = useRef(0);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [usage, setUsage] = useState<UsageReport | null>(null);
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [remotes, setRemotes] = useState<RemoteDevice[]>([]);
@@ -186,6 +189,23 @@ function App() {
     window.addEventListener("focus", focus);
     return () => { unsubscribeSync(); window.removeEventListener("focus", focus); };
   }, []);
+  useEffect(() => {
+    let latest = 0;
+    const load = () => {
+      const request = ++latest;
+      void api.usage().then(next => {
+        // Later scans keep the last finished counts on screen until they complete.
+        if (request === latest) setUsage(current => next.scanning && current && !current.scanning ? current : next);
+      }).catch(cause => {
+        if (request === latest) setUsage(current => ({
+          skills: current && !current.scanning ? current.skills : {}, sources: current?.sources ?? [], scanning: false, error: String(cause),
+        }));
+      });
+    };
+    const unsubscribe = api.onUsageChanged(load);
+    load();
+    return () => { latest = -1; unsubscribe(); };
+  }, [api]);
   useEffect(() => {
     const id = detail?.id;
     if (!id) return;
@@ -488,7 +508,7 @@ function App() {
     <div className={isWindows ? "app-frame is-windows" : "app-frame"}>
     {isWindows && <div className="win-titlebar" aria-hidden="true" />}
     <div className="app-shell">
-      <Collection skills={skills} devices={devices} harnesses={harnesses} loaded={loaded} busy={busy} workingRows={workingRows}
+      <Collection skills={skills} devices={devices} harnesses={harnesses} usage={usage} loaded={loaded} busy={busy} workingRows={workingRows}
         inert={dialog !== null || deleting !== null || !!(compact && detail)} detailId={detail?.id}
         chosen={chosen} setChosen={setChosen} syncStatus={syncStatus} syncing={syncing} revealLabel={revealLabel}
         notice={error && !dialog && !deleting && !(compact && detail) && <ErrorNotice message={error} locations={destinations} busy={busy} onRetry={() => void retryFailedAction()} />}
@@ -518,6 +538,7 @@ function App() {
             {detail.contentState !== "ready" && <p className="content-status">{detail.contentState === "missing" ? "Skill folder is missing." : detail.contentState === "changed" ? "Skill files changed." : "Skill files need review."}</p>}
             {needsRepair(detail) && <p className="content-status">Some links are missing.</p>}
             <p className="description">{detail.description}</p>
+            <SkillReads key={`reads-${detail.id}`} id={detail.id} usage={usage} />
             <div className="detail-actions">
               {detail.contentState === 'changed' && <Button disabled={busy} onClick={() => void run(() => keepCurrentFiles(detail.id))}>Keep current files</Button>}
               {needsRepair(detail) && <Button disabled={busy} onClick={() => void toggle(detail, true)}>Repair</Button>}
