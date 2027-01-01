@@ -7,6 +7,7 @@
 @source "./Collection.tsx";
 @source "./DestinationIcons.tsx";
 @source "./AppControls.tsx";
+@source "./DeviceSettings.tsx";
 @import "./fluid-registry.css";
 @import "./collection.css";
 @custom-variant dark (&:where(.dark, .dark *));
@@ -112,13 +113,10 @@ a:hover { text-decoration: underline; }
 .detail-top button, .modal-heading button { box-shadow: none; background: transparent; width: 32px; min-height: 32px; padding: 0; color: var(--muted); }
 .detail-content { padding: 20px 22px 28px; }
 .detail h2 { overflow-wrap: anywhere; font-size: 19px; line-height: 25px; letter-spacing: -.35px; }
-.destination-detail > span { display: flex; align-items: center; gap: 8px; }
 .description { color: var(--muted); font-size: 13px; line-height: 20px; margin-top: 12px; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; }
 .detail-actions button, .location-actions button { min-height: 28px; padding: 4px 8px; font-size: 12px; }
 .detail-actions .danger-text { box-shadow: none; background: transparent; }
-.destination-detail { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; font-size: 13px; }
-.destination-detail small { color: var(--muted); font-size: 12px; }
 .source-path { display: block; overflow-wrap: anywhere; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; line-height: 18px; color: var(--muted); background: var(--code-bg); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; }
 .markdown { font-size: 13px; line-height: 20px; color: var(--foreground); overflow-wrap: anywhere; }
 .markdown h1, .markdown h2 { font-size: 14px; line-height: 20px; font-weight: 550; margin: 24px 0 8px; }
@@ -135,10 +133,6 @@ a:hover { text-decoration: underline; }
 .modal-actions { position: sticky; bottom: -24px; z-index: 1; display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin: 24px -24px -24px; padding: 16px 24px; border-top: 1px solid var(--line); background: var(--surface); }
 .modal-actions a { font-size: 12px; }
 form > .modal-actions button:first-child { margin-right: auto; }
-.target-options { display: flex; gap: 4px; flex-wrap: wrap; font-size: 13px; }
-.target-options label, .location-editor > label { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px; border-radius: 8px; cursor: pointer; }
-.target-options label:hover, .location-editor > label:hover { background: var(--surface-raised); }
-.target-options label:has([data-state='checked']), .location-editor > label:has([data-state='checked']) { background: var(--accent-soft); }
 .review-list { margin: 0 -4px; padding: 0 4px; }
 .review-item { border-bottom: 1px solid var(--line); padding: 16px 0; }
 .review-item label { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
@@ -201,8 +195,6 @@ form > .modal-actions button:first-child { margin-right: auto; }
 .setup-name { display: flex; flex-direction: column; gap: 6px; margin: 16px 0 8px 28px; font-size: 12px; }
 .setup-name-error { color: var(--danger); line-height: 18px; }
 .setup-empty { padding: 24px 0; color: var(--muted); }
-.setup-destinations { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); }
-.setup-destinations .target-options { padding-top: 12px; }
 .setup-actions { position: static; flex-shrink: 0; margin: 0; padding: 16px 24px; justify-content: flex-start; }
 .setup-actions > button:last-child { margin-left: auto; }
 .setup-body .review-notices ul { max-height: none; overflow: visible; }
@@ -213,11 +205,19 @@ form > .modal-actions button:first-child { margin-right: auto; }
 .detail-sources .app-accordion-trigger { font-size: 14px; font-weight: 550; }
 .content-diagnostics { margin: 20px 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .content-diagnostics p { margin-bottom: 8px; }
-.locations-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 24px 0 12px; }
-.locations-heading h3 { margin: 0; }
-.locations-heading button { min-height: 28px; padding: 4px 8px; box-shadow: none; color: var(--muted); font-size: 12px; }
-.location-editor { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; }
-.location-unmapped small { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+.assignment-fields { margin: 20px 0; border-top: 1px solid var(--line); }
+.assignment-section { border-bottom: 1px solid var(--line); }
+.assignment-trigger { appearance: none; border: 0; background: transparent; color: inherit; cursor: pointer; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 4px; text-align: left; }
+.assignment-trigger:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: 6px; }
+.assignment-trigger strong { font-weight: 550; margin-right: auto; }
+.assignment-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent-text); }
+.assignment-trigger > svg { color: var(--muted); transition: transform var(--fast) var(--ease); }
+.assignment-trigger[aria-expanded=true] > svg { transform: rotate(180deg); }
+.assignment-option { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 8px; border-radius: 7px; cursor: pointer; }
+.assignment-option:hover { background: var(--tint); }
+.assignment-option:last-child { margin-bottom: 8px; }
+.assignment-option > svg { color: var(--muted); flex-shrink: 0; }
+.assignment-option > span:not(.tool-icon) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .location-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .restore-review { display: grid; gap: 16px; line-height: 20px; }
 .restore-review h3 { margin: 0; }
@@ -243,6 +243,16 @@ form > .modal-actions button:first-child { margin-right: auto; }
 .destination-meta strong { font-size: 13px; font-weight: 550; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .destination-meta code { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 11.5px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .destination-meta small { font-size: 11.5px; line-height: 16px; color: var(--muted); }
+.destination-meta .device-error { color: var(--danger); overflow-wrap: anywhere; white-space: pre-wrap; }
+.destination-row > svg { color: var(--muted); flex-shrink: 0; }
+.destination-list + .settings-section-heading, .settings-section-heading + .settings-section-heading, .destination-editor + .settings-section-heading { margin-top: 28px; }
+.device-fields { display: flex; gap: 8px; }
+.device-fields label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.device-fields label:nth-child(2) { flex-basis: 30%; flex-grow: 0; }
+.device-fields label:nth-child(3) { flex-basis: 18%; flex-grow: 0; }
+.device-harness { display: flex; align-items: center; gap: 12px; min-height: 36px; }
+.device-harness label { flex: 0 0 170px; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.device-harness > :last-child:not(label) { flex: 1; min-width: 0; }
 .destination-row-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .destination-editor { display: flex; flex-direction: column; gap: 10px; padding: 12px; margin: 8px 0; border-radius: 8px; background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--line); }
 .destination-editor-fields { display: flex; flex-direction: column; gap: 6px; }

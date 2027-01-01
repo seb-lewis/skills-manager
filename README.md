@@ -33,7 +33,7 @@ Windows builds use NTFS directory junctions for destination links so Skills Mana
 
 ## Supported destinations
 
-Built-in destinations are preconfigured below, and you can edit any destination's label or folder (including built-ins) or add and remove custom destinations in **Settings → Destinations** (saved locally in `~/.skills-manager/destinations.json`, taking effect immediately without restarting).
+Built-in destinations are preconfigured below, and you can edit any destination's label or folder (including built-ins) or add and remove custom destinations in **Settings → Harnesses** (saved locally in `~/.skills-manager/destinations.json`, taking effect immediately without restarting).
 
 | Destination ID | Tool | Default path |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Built-in destinations are preconfigured below, and you can edit any destination'
 | `codex` | Codex | `~/.codex/skills` (or `$CODEX_HOME/skills`) |
 
 - **Safe path changes & removal:** Changing a destination's path safely moves only managed links owned by Skills Manager and rejects overlapping or occupied targets before changing disk state. Removing a custom destination removes only owned links and never deletes unrelated files.
-- **Harness logos & icon picker:** Skills Manager bundles offline brand marks for 20 popular coding harnesses (**Claude Code, Codex, Gemini CLI, Antigravity, OpenCode, Pi, Cursor, GitHub Copilot, Windsurf, Cline, Roo Code, Kilo Code, Amp, Goose, Kiro, Trae, Junie, OpenHands, Devin, and Qwen Code**) while keeping a generic icon for **Shared Agents**. Names, aliases, destination IDs, and common folders match automatically, and **Settings → Destinations** includes an icon picker (with all 20 harness logos, neutral glyphs, and an **Automatic** reset) to customize any destination locally without changing its sync ID or links.
+- **Harness logos & icon picker:** Skills Manager bundles offline brand marks for 20 popular coding harnesses (**Claude Code, Codex, Gemini CLI, Antigravity, OpenCode, Pi, Cursor, GitHub Copilot, Windsurf, Cline, Roo Code, Kilo Code, Amp, Goose, Kiro, Trae, Junie, OpenHands, Devin, and Qwen Code**) while keeping a generic icon for **Shared Agents**. Names, aliases, destination IDs, and common folders match automatically, and **Settings → Harnesses** includes an icon picker (with all 20 harness logos, neutral glyphs, and an **Automatic** reset) to customize any destination locally without changing its sync ID or links.
 - **Cross-machine portability:** Custom destinations use stable IDs derived from their name (for example, `Cursor` → `cursor`). Absolute local paths and icon overrides stay in `~/.skills-manager/destinations.json` and are never synced. Skills assigned to a destination that is not yet configured on another machine retain that assignment without creating unapproved folders and activate automatically once you map that destination locally.
 
 ![Customize destinations and pick harness icons in Settings](docs/screenshots/destinations-picker.png)
@@ -53,8 +53,8 @@ Built-in destinations are preconfigured below, and you can edit any destination'
 ## Fast keyboard & collection workflows
 
 - **Search & rank:** Search focuses automatically on launch (`⌘K` / `Ctrl+K`, `⌘F` / `Ctrl+F`, or `/`) and ranks exact and prefix name matches ahead of description and source matches.
-- **Quick toggle & inspect:** From search, press `Enter` to open the top match, `⌘Enter` / `Ctrl+Enter` to toggle it immediately, or `↓` / `↑` to move into the list. In the list, press `Space` to toggle the focused skill (non-blocking per row), `Enter` to inspect details, or click a row's destination icons to jump straight to **Edit locations**.
-- **Filters & bulk actions:** Filter by view (**All skills**, **Enabled**, **Disabled**, and **Needs review** when issues exist) or by destination in the sidebar. Select rows with `Shift+Space`, `Shift+Click`, or `⌘A` / `Ctrl+A` to reveal inline bulk actions (**Keep current files**, **Enable**, **Disable**, **Delete**). Press `Esc` to unwind selection, search, and filters.
+- **Quick toggle & inspect:** From search, press `Enter` to open the top match, `⌘Enter` / `Ctrl+Enter` to toggle it immediately, or `↓` / `↑` to move into the list. In the list, press `Space` to toggle the focused skill (non-blocking per row), `Enter` to inspect details, or click **Sync to** in a row to edit its devices and harnesses.
+- **Filters & bulk actions:** Filter by view (**All skills**, **Exceptions**, and **Needs review** when issues exist) or by device in the sidebar. Select rows with `Shift+Space`, `Shift+Click`, or `⌘A` / `Ctrl+A` to reveal inline bulk actions (**Keep current files**, **Enable**, **Disable**, **Delete**). Press `Esc` to unwind selection, search, and filters.
 - **Inline fixes & sync:** Rows needing attention show one-click inline actions (**Keep current files**, **Repair**, **Remove active links**). Once a shared sync folder is configured, the sidebar shows a one-click **Sync now** (or **Sync issues**) action. Press `⌘I` / `Ctrl+I` to open **Import**.
 
 ## Start with the skills you already have
@@ -65,7 +65,19 @@ Setup copies each skill to `~/.skills-manager/skills/` and verifies the copy. It
 
 ![Review existing skills before setup](docs/screenshots/setup.png)
 
-## Sync between machines
+## Push skills to SSH devices
+
+In **Settings → Devices → Connect device**, enter an SSH config alias or host, optional user and port, and choose the harness folders on that machine. Use a trusted host with non-interactive SSH authentication and Python 3. The remote machine needs no Skills Manager installation.
+
+New imports default to every device and harness. Open **Devices** to restrict a skill to a fixed list, or **Harnesses** to exclude a harness across those devices. All includes future devices and harnesses. **Exceptions** shows restricted assignments. Each harness controls its own folder. Tools that also scan shared folders can still discover a skill there.
+
+The desktop app pushes enabled skills on connection, after changes, and periodically while running, including in background mode. Accept changed files with **Keep current files** before publishing them. Check **Settings → Devices** for errors and retry. Removing a device needs a connection to unlink managed entries. Device addresses and assignments stay on the controller.
+
+## Audit skills
+
+Choose **Settings → Copy audit prompt** and paste it into an agent with local file access. The prompt references the managed skills directory, catalog and device configuration. It asks for a read-only conflict report with file and line references.
+
+## Bidirectional shared-folder sync
 
 Skills Manager syncs through a **private shared directory** that you connect across machines separately (for example with **Syncthing** or **SSH/rsync**).
 
@@ -140,7 +152,7 @@ Run the packaged binary headlessly without opening a window:
 
 ## Add new skills
 
-Choose **Import**, then select a local folder or paste a GitHub repository, skills.sh link, or supported `skills add` command. Select the skills you want, choose their locations, and import them.
+Choose **Import**, then select a local folder or paste a GitHub repository, skills.sh link, or supported `skills add` command. Select the skills you want and import them. Expand Devices or Harnesses to set exceptions.
 
 ![Choose skills and locations before importing](docs/screenshots/import.png)
 

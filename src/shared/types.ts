@@ -21,7 +21,21 @@ export interface DestinationMutationResult {
   issues: Issue[];
 }
 export interface SourceRecord { path: string; repository?: string; revision?: string; subpath?: string; replaced?: boolean }
-export interface StoredSkill { id: string; name: string; description: string; linkName: string; canonicalPath: string; contentHash: string; sources: SourceRecord[]; enabled: boolean; destinations: string[]; linkedDestinations: string[]; issues: Issue[] }
+export interface Assignment {
+  deviceIds?: string[]; // Omitted means all current and future devices.
+  excludedHarnesses: string[];
+}
+export interface RemoteDevice {
+  id: string;
+  name: string;
+  host: string;
+  user?: string;
+  port?: number;
+  paths: Record<string, string>;
+  error?: string;
+}
+export type DeviceInput = Omit<RemoteDevice, 'id' | 'error'> & { id?: string };
+export interface StoredSkill { assignment?: Assignment; id: string; name: string; description: string; linkName: string; canonicalPath: string; contentHash: string; sources: SourceRecord[]; enabled: boolean; destinations: string[]; linkedDestinations: string[]; issues: Issue[] }
 export interface SkillSummary extends StoredSkill { contentState: 'ready' | 'changed' | 'missing' | 'invalid' }
 export interface SkillDetail extends SkillSummary { markdown: string }
 export interface ImportOrigin { path: string; name: string }
@@ -40,10 +54,10 @@ export interface SetupPreview extends ScanResult {
   conflicts: SkillConflict[];
   brokenLinks: BrokenLink[];
 }
-export interface SetupApply { previewId: string; skillIds: string[]; destinations: string[]; names?: { skillId: string; name: string }[] }
+export interface SetupApply { assignment?: Assignment; previewId: string; skillIds: string[]; destinations: string[]; names?: { skillId: string; name: string }[] }
 export interface OperationResult { ok: boolean; issues: Issue[]; skills: SkillSummary[] }
 export interface ImportPreview { kind: 'import'; previewId: string; skills: ScannedSkill[]; issues: Issue[]; duplicates: DuplicateGroup[]; conflicts: SkillConflict[]; existing: SetupPreview['existing'] }
-export interface ImportApply { previewId: string; skillIds: string[]; destinations: string[]; names?: { skillId: string; name: string }[] }
+export interface ImportApply { assignment?: Assignment; previewId: string; skillIds: string[]; destinations: string[]; names?: { skillId: string; name: string }[] }
 export interface AppError { message: string; code: string }
 export type BulkAction = 'enable' | 'disable' | 'delete' | 'keep';
 export interface BulkResult extends OperationResult { failedIds: string[] }
@@ -103,6 +117,12 @@ export interface HeadlessSetupResult {
 
 export interface SkillsBridge {
   platform: string;
+  devices(): Promise<RemoteDevice[]>;
+  connectDevice(input: DeviceInput): Promise<RemoteDevice[]>;
+  removeDevice(id: string): Promise<RemoteDevice[]>;
+  syncDevices(): Promise<void>;
+  setAssignment(id: string, assignment: Assignment): Promise<OperationResult>;
+  copyAuditPrompt(): Promise<void>;
   bulk(action: BulkAction, ids: string[]): Promise<BulkResult>;
   restorePreview(): Promise<RestorePreview>;
   restoreApply(previewId: string): Promise<RestoreResult>;

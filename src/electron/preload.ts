@@ -3,6 +3,12 @@ import type { SkillsBridge } from '../shared/types'
 
 const bridge: SkillsBridge = {
   platform: process.platform,
+  devices: () => ipcRenderer.invoke('skills:devices'),
+  connectDevice: input => ipcRenderer.invoke('skills:connectDevice', input),
+  removeDevice: id => ipcRenderer.invoke('skills:removeDevice', id),
+  syncDevices: () => ipcRenderer.invoke('skills:syncDevices'),
+  setAssignment: (id, assignment) => ipcRenderer.invoke('skills:setAssignment', { id, assignment }),
+  copyAuditPrompt: () => ipcRenderer.invoke('skills:copyAuditPrompt'),
   acceptChanges: id => ipcRenderer.invoke('skills:acceptChanges', id),
   bulk: (action, ids) => ipcRenderer.invoke('skills:bulk', { action, ids }),
   restorePreview: () => ipcRenderer.invoke('skills:restorePreview'),
