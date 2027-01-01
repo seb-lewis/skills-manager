@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { parse, parseDocument, isMap } from 'yaml';
-import type { Destination, DestinationInput, DestinationMutationResult, DestinationUpdateInput, BulkAction, BulkResult, RestorePreview, RestoreResult, BrokenLink, ImportApply, ImportOrigin, Issue, OperationResult, SetupApply, SetupPreview, SkillDetail, SkillSummary, SourceRecord, StoredSkill } from '../shared/types';
+import type { Assignment, Destination, DestinationInput, DestinationMutationResult, DestinationUpdateInput, BulkAction, BulkResult, RestorePreview, RestoreResult, BrokenLink, ImportApply, ImportOrigin, Issue, OperationResult, SetupApply, SetupPreview, SkillDetail, SkillSummary, SourceRecord, StoredSkill } from '../shared/types';
 import { resolvePaths, inside, pathKey, samePath, validName, skillFolderName, type RuntimePaths } from './paths';
 import { exists, scanRoots, treeHash } from './discovery';
 import { atomicJson, readCatalog } from './catalog';
@@ -207,6 +207,10 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
   ): Promise<SkillSummary> {
     await canonical(stored);
     const skill: SkillSummary = { ...stored, contentState: 'ready', linkedDestinations: [], issues: [] };
+    // Explicit folder selections (including those from a shared catalog) are exceptions.
+    skill.assignment ??= {
+      excludedHarnesses: paths.destinations.filter(d => d.writable && !stored.destinations.includes(d.id)).map(d => d.id),
+    };
     try { await verifyCanonical(skill); } catch (error) { Object.assign(skill, await contentFailure(skill, error)); }
     if (!options.checkLinks) return skill;
 
@@ -527,7 +531,11 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
       } else await createDirectoryLink(entry.target, entry.file);
     }
   }
-  async function setDestinationsInner(id: string, destinationIds: string[], summaries = true, keepUnmapped = true): Promise<OperationResult> {
+  function localTargets(assignment: Assignment): string[] {
+    if (assignment.deviceIds && !assignment.deviceIds.includes('local')) return [];
+    return paths.destinations.filter(d => d.writable && !assignment.excludedHarnesses.includes(d.id)).map(d => d.id);
+  }
+  async function setDestinationsInner(id: string, destinationIds: string[], summaries = true, keepUnmapped = true, assignment?: Assignment): Promise<OperationResult> {
     await recover();
     const items = await readCatalog(paths.catalog);
     const skill = items.find(item => item.id === id);
@@ -575,7 +583,8 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
         await removeLink(entry.file);
       }
       skill.destinations = ids;
-      if (!ids.length) skill.enabled = false;
+      skill.assignment = assignment;
+      if (!ids.length && !assignment) skill.enabled = false;
       journal.catalogAfter = JSON.stringify(items);
       await atomicJson(record, journal);
       await atomicJson(paths.catalog, items);
@@ -602,7 +611,7 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
       const mappedRoots = skill.destinations
         .map(destination => paths.destinations.find(d => d.id === destination && d.writable))
         .filter((root): root is Destination => Boolean(root));
-      if (!mappedRoots.length) return { ok: false, issues: [{ path: skill.canonicalPath, message: 'Choose a location first.' }], skills: summaries ? await list() : [] };
+      if (!mappedRoots.length && !skill.assignment) return { ok: false, issues: [{ path: skill.canonicalPath, message: 'Choose a location first.' }], skills: summaries ? await list() : [] };
       try { await verifyCanonical(skill); } catch (error) { return { ok: false, issues: (await contentFailure(skill, error)).issues, skills: summaries ? await list() : [] }; }
       skill.enabled = true;
       for (const root of mappedRoots) {
@@ -945,7 +954,8 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
       await recover(); const saved = previews.get(request.previewId); if (!saved) throw new Error('Preview expired. Scan again.');
       const selected = saved.preview.skills.filter(s => request.skillIds.includes(s.id));
       if (!selected.length) throw new Error('Select a skill');
-      if (!saved.replace && !request.destinations.length) throw new Error('Choose a destination.');
+      if (request.assignment) request = { ...request, destinations: localTargets(request.assignment) };
+      if (!request.assignment && !saved.replace && !request.destinations.length) throw new Error('Choose a destination.');
       if (request.destinations.some(id => !paths.destinations.some(root => root.id === id && root.writable))) throw new Error('Invalid destination');
       const requestedNames = new Map(request.names?.map(entry => [entry.skillId, entry.name]) ?? []);
       if (requestedNames.size !== (request.names?.length ?? 0) || [...requestedNames.keys()].some(id => !request.skillIds.includes(id)) || [...requestedNames.values()].some(name => !validName(name))) throw new Error('Invalid skill names');
@@ -986,7 +996,7 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
         if (existing && !existing.enabled) continue;
         const sources = [...existing?.sources ?? [], ...(saved.replace ? entries.flatMap(({ item }) => [item.path, ...item.aliases].map(file => ({ path: file, replaced: true }))) : [])];
         const planned = { linkName: existing?.linkName ?? first.linkName, sources };
-        const ids = new Set([...existing?.destinations ?? [], ...(saved.replace ? entries.flatMap(({ item }) => item.destinations) : []), ...request.destinations]);
+        const ids = new Set(request.assignment ? request.destinations : [...existing?.destinations ?? [], ...(saved.replace ? entries.flatMap(({ item }) => item.destinations) : []), ...request.destinations]);
         for (const root of paths.destinations.filter(root => ids.has(root.id))) for (const file of destinationFiles(planned, root)) {
           const key = pathKey(await physicalEntry(file));
           const owner = plannedLinks.get(key);
@@ -1063,7 +1073,10 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
             if (!existing) skill.sources.push(source);
             else if (source.replaced) existing.replaced = true;
           }
-          skill.destinations = [...new Set([...skill.destinations, ...(saved.replace ? item.destinations : []), ...request.destinations])];
+          if (request.assignment) {
+            skill.assignment = request.assignment;
+            skill.destinations = request.destinations;
+          } else skill.destinations = [...new Set([...skill.destinations, ...(saved.replace ? item.destinations : []), ...request.destinations])];
           if (saved.replace) {
             const sourcePaths = [...item.aliases, item.path];
             const sources = [];
@@ -1081,11 +1094,26 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
               const replacement = { source: sourcePath, backup: path.join(path.dirname(sourcePath), `.skills-manager-${journal.id}-${journal.replacements.length}.backup`), target: skill.canonicalPath };
               journal.replacements.push(replacement); await atomicJson(record, journal);
               await renameWithRetry(replacement.source, replacement.backup);
-              if (skill.enabled) await link(replacement.source, replacement.target);
+              if (skill.enabled && paths.destinations.some(root => skill.destinations.includes(root.id) && inside(root.path, sourcePath))) {
+                await link(replacement.source, replacement.target);
+              }
             }
           }
         }
         await atomicJson(record, journal);
+        // Re-import may narrow an existing skill. Use the same reversible moves as setup.
+        if (request.assignment) for (const skill of touched.values()) {
+          if (journal.skills.includes(skill)) continue;
+          const removed = paths.destinations.filter(root => !skill.destinations.includes(root.id));
+          for (const entry of await ownedLinks(skill, removed)) {
+            await checkLinkParent(entry.file);
+            if (!await owned(entry.file, skill.canonicalPath)) throw new Error(`Link changed: ${entry.file}`);
+            const backup = path.join(path.dirname(entry.file), `.skills-manager-${journal.id}-${journal.replacements.length}.backup`);
+            journal.replacements.push({ source: entry.file, backup, target: skill.canonicalPath });
+            await atomicJson(record, journal);
+            await renameWithRetry(entry.file, backup);
+          }
+        }
         for (const skill of touched.values()) for (const id of skill.destinations) {
           const root = paths.destinations.find(d => d.id === id && d.writable);
           if (!root) continue;
@@ -1281,8 +1309,11 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
       await saveDestinationsConfig(paths, nextDestinations);
       applyDestinationsInMemory(nextDestinations);
 
-      // Activate any previously unmapped assignments on enabled skills without ever overwriting unrelated files.
       const catalog = await readCatalog(paths.catalog);
+      for (const skill of catalog) {
+        if (skill.assignment) skill.destinations = localTargets(skill.assignment);
+      }
+      await atomicJson(paths.catalog, catalog);
       const issues: Issue[] = [];
       for (const skill of catalog) {
         if (!skill.enabled || !skill.destinations.includes(destination.id)) continue;
@@ -1582,6 +1613,8 @@ export function createSkillsService(paths: RuntimePaths = resolvePaths()) {
     enable: (id: string) => change(id, 'enable'),
     disable: (id: string) => change(id, 'disable'),
     setDestinations,
+    setAssignment: (id: string, assignment: Assignment) =>
+      serial(() => setDestinationsInner(id, localTargets(assignment), true, false, assignment)),
     delete: (id: string) => change(id, 'delete'),
     removeMissing,
     recover: () => serial(() => recover(true)),

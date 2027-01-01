@@ -1,5 +1,7 @@
 import { Button, AppDialog, AppAccordion } from "./AppControls";
 import { Collection, needsRepair, hasActiveLinks } from "./Collection";
+import { AssignmentFields, everywhere, hasTarget, localTargets, onDevice, syncDevices, syncHarnesses } from "./Assignment";
+import { DeviceSettings } from "./DeviceSettings";
 import { DestinationIcon, DestinationIconPicker } from "./DestinationIcons";
 import { Checkbox } from './components/ui/checkbox';
 import { Input } from './components/ui/input';
@@ -10,7 +12,9 @@ import { createRoot } from "react-dom/client";
 import Markdown from "react-markdown";
 import { X, FolderOpen, ArrowUpRight, Plus } from "lucide-react";
 import type {
+  Assignment,
   BulkAction,
+  RemoteDevice,
   RestorePreview,
   Destination,
   ImportPreview,
@@ -34,8 +38,6 @@ declare global {
 type Review =
   | { kind: "import"; preview: ImportPreview }
   | { kind: "setup"; preview: SetupPreview };
-
-const targetStorageKey = "skills-manager.default-destinations";
 
 function setupSelection(preview: Pick<SetupPreview, "skills" | "conflicts" | "existing">, skipExisting = false): string[] {
   const conflictIds = new Set(preview.conflicts.flatMap((conflict) => conflict.skillIds));
@@ -93,7 +95,11 @@ function App() {
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [detail, setDetail] = useState<SkillDetail | null>(null);
-  const [locationDraft, setLocationDraft] = useState<{ skillId: string; destinationIds: string[] } | null>(null);
+  const [remotes, setRemotes] = useState<RemoteDevice[]>([]);
+  const [assignmentDraft, setAssignmentDraft] = useState<{ skillId: string; assignment: Assignment } | null>(null);
+  const [editRequest, setEditRequest] = useState<object | null>(null);
+  const [assignment, setAssignment] = useState<Assignment>(everywhere);
+  const [promptCopied, setPromptCopied] = useState(false);
   const [dialog, setDialog] = useState<"import" | "setup" | "settings" | "restore" | "bulk-delete" | null>(
     null,
   );
@@ -102,13 +108,11 @@ function App() {
   const [review, setReview] = useState<Review | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [editedNames, setEditedNames] = useState<Record<string, string>>({});
-  const [targets, setTargets] = useState<string[]>(["agents"]);
   const [busy, setBusy] = useState(false);
   const [workingRows, setWorkingRows] = useState<string[]>([]);
   const [compact, setCompact] = useState(() => matchMedia("(max-width: 1080px)").matches);
   const detailOrigin = useRef<HTMLElement | null>(null);
   const [error, setError] = useState("");
-  const [setupTargets, setSetupTargets] = useState<string[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [syncDirectory, setSyncDirectory] = useState("");
   const [syncEnabled, setSyncEnabled] = useState(false);
@@ -146,10 +150,13 @@ function App() {
   useEffect(() => {
     if (detail?.id) {
       document.querySelector('.detail')?.scrollTo(0, 0);
-      document.querySelector<HTMLButtonElement>(locationDraft ? '.location-editor [role="checkbox"]' : '.detail-top button')?.focus();
+      document.querySelector<HTMLButtonElement>('.detail-top button')?.focus();
     }
     else if (detailOrigin.current) { const origin = detailOrigin.current; detailOrigin.current = null; if (origin.isConnected) origin.focus(); }
-  }, [detail?.id, locationDraft?.skillId]);
+  }, [detail?.id]);
+  useEffect(() => {
+    if (editRequest) document.querySelector<HTMLButtonElement>('.detail .assignment-trigger')?.focus();
+  }, [editRequest]);
   async function refresh() {
     setSkills(await api.list());
   }
@@ -160,17 +167,6 @@ function App() {
       await action();
     }, action);
   }
-  function syncSavedTargets(nextDestinations: Destination[]) {
-    const writableIds = new Set(nextDestinations.filter(d => d.writable).map(d => d.id));
-    setTargets(current => {
-      const pruned = current.filter(id => writableIds.has(id));
-      const resolved = pruned.length ? pruned : nextDestinations.filter(d => d.writable).slice(0, 1).map(d => d.id);
-      if (resolved.length !== current.length || resolved.some((id, idx) => current[idx] !== id)) {
-        try { localStorage.setItem(targetStorageKey, JSON.stringify(resolved)); } catch { /* ignore */ }
-      }
-      return resolved;
-    });
-  }
   useEffect(() => {
     void run(async () => {
       await refresh();
@@ -178,19 +174,12 @@ function App() {
       void api.syncStatus().then(setSyncStatus).catch(cause => setError(String(cause)));
       const configured = await api.destinations();
       setDestinations(configured);
-      const defaultTargets = configured.filter((d) => d.writable).slice(0, 1).map((d) => d.id);
-      let savedTargets: string[] = [];
-      try {
-        const saved: unknown = JSON.parse(localStorage.getItem(targetStorageKey) ?? "null");
-        if (Array.isArray(saved)) savedTargets = saved.filter((id): id is string => typeof id === "string" && configured.some((d) => d.writable && d.id === id));
-      } catch {
-        savedTargets = [];
-      }
-      setTargets(savedTargets.length ? savedTargets : defaultTargets);
+      setRemotes(await api.devices());
     });
     const focus = () => {
       void api.list().then(setSkills).catch((cause) => setError(String(cause)));
-      void api.destinations().then(next => { setDestinations(next); syncSavedTargets(next); }).catch(cause => setError(String(cause)));
+      void api.destinations().then(setDestinations).catch(cause => setError(String(cause)));
+      void api.devices().then(setRemotes).catch(cause => setError(String(cause)));
       void api.syncStatus().then(setSyncStatus).catch(cause => setError(String(cause)));
     };
     const unsubscribeSync = api.onSkillsChanged(focus);
@@ -216,7 +205,7 @@ function App() {
     return () => { active = false; };
   }, [skills, detail?.id, api]);
   useEffect(() => {
-    setLocationDraft(current => current?.skillId === detail?.id && detail?.contentState === "ready" ? current : null);
+    setAssignmentDraft(current => current?.skillId === detail?.id && detail?.contentState === "ready" ? current : null);
   }, [detail?.id, detail?.contentState]);
   function rememberFocus(element?: HTMLElement) {
     if (!document.querySelector('.modal[role="dialog"]')) focusOrigin.current = element ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -227,12 +216,12 @@ function App() {
   }
   async function previewImport(input: string) {
     const attempt = ++importAttempt.current;
-    setReview(null); setSelected([]); setEditedNames({});
+    setReview(null); setSelected([]); setEditedNames({}); setAssignment(everywhere);
     try {
       const preview = await api.importPreview(input);
       if (attempt !== importAttempt.current) return;
       if (preview.kind === 'setup') {
-        setDialog('setup'); setSetupTargets([]);
+        setDialog('setup');
         setReview({ kind: 'setup', preview });
         setSelected(setupSelection(preview).filter(id => !preview.selectedSkillIds || preview.selectedSkillIds.includes(id)));
       } else {
@@ -278,14 +267,6 @@ function App() {
       throw new Error(result.issues.map(issue => `${issue.path}: ${issue.message.replace(/^Error:\s*/, '')}`).join('\n'));
     }
   }
-  function updateTargets(values: string[]) {
-    setTargets(values);
-    try {
-      localStorage.setItem(targetStorageKey, JSON.stringify(values));
-    } catch {
-      // The current selection still applies for this session.
-    }
-  }
   function openImport(origin: HTMLElement) {
     rememberFocus(origin);
     if (busy) return;
@@ -301,14 +282,15 @@ function App() {
     rememberFocus(origin);
     setDialog("settings");
     setDestDraft(null);
+    setPromptCopied(false);
     setError("");
     await run(async () => {
-      const [status, configured] = await Promise.all([api.syncStatus(), api.destinations()]);
+      const [status, configured, connected] = await Promise.all([api.syncStatus(), api.destinations(), api.devices()]);
+      setRemotes(connected);
       setSyncStatus(status);
       setSyncDirectory(status.config.directory);
       setSyncEnabled(status.config.enabled);
       setDestinations(configured);
-      syncSavedTargets(configured);
     });
   }
   function startAddDestination(unmappedId?: string) {
@@ -346,7 +328,6 @@ function App() {
           icon: destDraft.icon,
         });
     setDestinations(result.destinations);
-    syncSavedTargets(result.destinations);
     setSkills(result.skills);
     setDestDraft(null);
     if (!result.ok) {
@@ -356,7 +337,6 @@ function App() {
   async function handleRemoveDestination(id: string) {
     const result = await api.removeDestination(id);
     setDestinations(result.destinations);
-    syncSavedTargets(result.destinations);
     setSkills(result.skills);
     setDestDraft(current => current?.mode === "edit" && current.id === id ? null : current);
     if (!result.ok) {
@@ -366,7 +346,6 @@ function App() {
   async function handleResetDestination(id: string) {
     const result = await api.resetDestination(id);
     setDestinations(result.destinations);
-    syncSavedTargets(result.destinations);
     setSkills(result.skills);
     setDestDraft(null);
     if (!result.ok) {
@@ -406,7 +385,7 @@ function App() {
     rememberFocus(origin);
     setRetryAction(null);
     setDialog("setup");
-    setSetupTargets([]);
+    setAssignment(everywhere);
     setReview(null);
     await run(async () => {
       const preview = await api.setupPreview();
@@ -417,11 +396,11 @@ function App() {
   }
   async function toggle(skill: SkillSummary, repair = false) {
     if (skill.contentState !== "ready" || workingRows.includes(skill.id)) return;
-    if ((!skill.enabled || repair) && !skill.destinations.some(id => destinations.some(destination => destination.id === id && destination.writable))) {
+    if ((!skill.enabled || repair) && !hasTarget(skill.assignment ?? everywhere, devices)) {
       await run(async () => {
         const next = await api.detail(skill.id);
         setDetail(next);
-        if (next.contentState === "ready") setLocationDraft({ skillId: next.id, destinationIds: next.destinations });
+        setEditRequest({});
       }, () => toggle(skill, repair), skill.id);
       return;
     }
@@ -441,13 +420,13 @@ function App() {
       if (!result.ok) throw new Error(result.issues.map(issue => issue.message).join('\n'));
     });
   }
-  async function saveLocations() {
-    if (!locationDraft || detail?.id !== locationDraft.skillId || detail.contentState !== "ready") return;
-    const draft = locationDraft;
-    const result = await api.setDestinations(draft.skillId, draft.destinationIds, { keepUnmapped: false });
+  async function saveAssignment() {
+    if (!assignmentDraft) return;
+    const draft = assignmentDraft;
+    const result = await api.setAssignment(draft.skillId, draft.assignment);
     setSkills(result.skills);
-    if (!result.ok) throw new Error(result.issues.map(issue => `${issue.path}: ${issue.message.replace(/^Error:\s*/, '')}`).join("\n") || "Location changes failed.");
-    setLocationDraft(current => current?.skillId === draft.skillId ? null : current);
+    if (!result.ok) throw new Error(result.issues.map(issue => `${issue.path}: ${issue.message.replace(/^Error:\s*/, '')}`).join("\n") || "Sync changes failed.");
+    setAssignmentDraft(current => current?.skillId === draft.skillId ? null : current);
   }
   async function fixBrokenLinks() {
     if (review?.kind !== "setup") return;
@@ -469,7 +448,8 @@ function App() {
     const request = {
       previewId: review.preview.previewId,
       skillIds: selected,
-      destinations: review.kind === "setup" ? setupTargets : targets,
+      destinations: localTargets(assignment, destinations),
+      assignment,
       names: Object.entries(editedNames).filter(([skillId, name]) => selected.includes(skillId) && name.trim()).map(([skillId, name]) => ({ skillId, name: name.trim() })),
     };
     const result = await (review.kind === "setup"
@@ -489,13 +469,14 @@ function App() {
       if (request !== detailRequest.current) return;
       detailOrigin.current = origin;
       setDetail(next);
-      setLocationDraft(edit && next.contentState === 'ready' ? { skillId: next.id, destinationIds: next.destinations } : null);
+      if (edit) setEditRequest({});
     } catch (cause) { if (request === detailRequest.current) setError(String(cause)); }
   }
-  const isConfiguredDestination = (id: string) =>
-    destinations.some((d) => d.id === id && d.writable);
-  const destinationName = (id: string) =>
-    destinations.find((d) => d.id === id)?.name ?? id;
+  const devices = syncDevices(destinations, remotes, api.platform);
+  const harnesses = syncHarnesses(destinations, devices);
+  const deviceNames = (skill: SkillSummary) => devices.filter(d => onDevice(skill.assignment ?? everywhere, d.id)).map(d => d.name).join(", ");
+  const instructions = detail?.markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim();
+  const detailAssignment = assignmentDraft?.assignment ?? detail?.assignment ?? everywhere;
   const unmappedDestinationIds = [...new Set(
     skills.flatMap(skill => skill.destinations).filter(id => !destinations.some(d => d.id === id)),
   )].sort();
@@ -507,7 +488,7 @@ function App() {
     <div className={isWindows ? "app-frame is-windows" : "app-frame"}>
     {isWindows && <div className="win-titlebar" aria-hidden="true" />}
     <div className="app-shell">
-      <Collection skills={skills} destinations={destinations} loaded={loaded} busy={busy} workingRows={workingRows}
+      <Collection skills={skills} devices={devices} harnesses={harnesses} loaded={loaded} busy={busy} workingRows={workingRows}
         inert={dialog !== null || deleting !== null || !!(compact && detail)} detailId={detail?.id}
         chosen={chosen} setChosen={setChosen} syncStatus={syncStatus} syncing={syncing} revealLabel={revealLabel}
         notice={error && !dialog && !deleting && !(compact && detail) && <ErrorNotice message={error} locations={destinations} busy={busy} onRetry={() => void retryFailedAction()} />}
@@ -536,8 +517,8 @@ function App() {
             <h2>{detail.name}</h2>
             {detail.contentState !== "ready" && <p className="content-status">{detail.contentState === "missing" ? "Skill folder is missing." : detail.contentState === "changed" ? "Skill files changed." : "Skill files need review."}</p>}
             {needsRepair(detail) && <p className="content-status">Some links are missing.</p>}
-            {!locationDraft && <p className="description">{detail.description}</p>}
-            {!locationDraft && <div className="detail-actions">
+            <p className="description">{detail.description}</p>
+            <div className="detail-actions">
               {detail.contentState === 'changed' && <Button disabled={busy} onClick={() => void run(() => keepCurrentFiles(detail.id))}>Keep current files</Button>}
               {needsRepair(detail) && <Button disabled={busy} onClick={() => void toggle(detail, true)}>Repair</Button>}
               {hasActiveLinks(detail) && <Button disabled={busy} onClick={() => void removeActiveLinks(detail.id)}>Remove active links</Button>}
@@ -551,36 +532,15 @@ function App() {
               >
                 {detail.contentState === "missing" ? "Remove from collection" : "Delete"}
               </Button>
-            </div>}
-            {(detail.destinations.length > 0 || detail.contentState === "ready") && <div className="locations-heading">
-              <h3>Destinations</h3>
-              {detail.contentState === "ready" && locationDraft?.skillId !== detail.id && <Button disabled={busy} onClick={() => setLocationDraft({ skillId: detail.id, destinationIds: detail.destinations })}>Edit locations</Button>}
-            </div>}
-            {locationDraft?.skillId === detail.id && detail.contentState === "ready" ? <div className="location-editor">
-              {destinations.filter(destination => destination.writable).map(destination => <label key={destination.id}>
-                <Checkbox disabled={busy} checked={locationDraft.destinationIds.includes(destination.id)} onCheckedChange={() => setLocationDraft(current => current?.skillId === detail.id ? { ...current, destinationIds: flip(current.destinationIds, destination.id) } : current)} />
-                <DestinationIcon destination={destination} />{destination.name}
-              </label>)}
-              {detail.destinations.filter(id => !isConfiguredDestination(id)).map(id => <label key={id} className="location-unmapped">
-                <Checkbox disabled={busy} checked={locationDraft.destinationIds.includes(id)} onCheckedChange={() => setLocationDraft(current => current?.skillId === detail.id ? { ...current, destinationIds: flip(current.destinationIds, id) } : current)} />
-                <DestinationIcon id={id} unmapped />{id}<small>Not configured</small>
-              </label>)}
-              <div className="location-actions">
-                <Button disabled={busy} onClick={() => setLocationDraft(null)}>Cancel</Button>
-                <Button variant="secondary" disabled={busy} onClick={() => void run(saveLocations)}>Save</Button>
-              </div>
-            </div> : detail.destinations.map((id) => (
-              <div className="destination-detail" key={id}>
-                <span><DestinationIcon id={id} destination={destinations.find(d => d.id === id)} unmapped={!isConfiguredDestination(id)} />{destinationName(id)}</span>
-                <small>
-                  {!isConfiguredDestination(id)
-                    ? "Not configured"
-                    : detail.linkedDestinations.includes(id)
-                      ? "Linked"
-                      : "Not linked"}
-                </small>
-              </div>
-            ))}
+            </div>
+            {detail.contentState === "ready" && <>
+              <AssignmentFields key={detail.id} value={detailAssignment} devices={devices} harnesses={harnesses} busy={busy}
+                onChange={next => setAssignmentDraft({ skillId: detail.id, assignment: next })} />
+              {assignmentDraft && <div className="location-actions">
+                <Button disabled={busy} onClick={() => setAssignmentDraft(null)}>Cancel</Button>
+                <Button variant="secondary" disabled={busy || !hasTarget(assignmentDraft.assignment, devices)} onClick={() => void run(saveAssignment)}>Save</Button>
+              </div>}
+            </>}
             {detail.sources.length > 0 && <AppAccordion className="detail-sources" title={<>Source</>}>
             {detail.sources.map((source, index) => (
               <code className="source-path" key={index}>
@@ -592,7 +552,7 @@ function App() {
               <code className="source-path">{detail.canonicalPath}</code>
               {detail.issues.map((issue, index) => <div key={index}>{!(detail.contentState === "missing" && issue.message === "Skill folder is missing.") && <p>{issue.message}</p>}{issue.path !== detail.canonicalPath && <code className="source-path">{issue.path}</code>}</div>)}
             </AppAccordion>}
-            {detail.markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim() && <>
+            {instructions && instructions !== detail.description.trim() && <>
             <h3>Instructions</h3>
             <div className="markdown">
               <Markdown
@@ -602,7 +562,7 @@ function App() {
                   a: ({ children }) => <span>{children}</span>,
                 }}
               >
-                {detail.markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")}
+                {instructions}
               </Markdown>
             </div>
             </>}
@@ -629,14 +589,18 @@ function App() {
               setSkills(result.skills); setDetail(null); setChosen([]); setRestoredPath(result.backupPath);
             })} /> : dialog === 'bulk-delete' ? <>
               <p>This permanently deletes the selected skill files and removes their links.</p>
-              <ul className="delete-list">{skills.filter(skill => chosen.includes(skill.id)).map(skill => <li key={skill.id}><strong>{skill.name}</strong>{skill.destinations.length > 0 && <small>{skill.destinations.map(destinationName).join(' · ')}</small>}</li>)}</ul>
+              <ul className="delete-list">{skills.filter(skill => chosen.includes(skill.id)).map(skill => <li key={skill.id}><strong>{skill.name}</strong><small>{deviceNames(skill)}</small></li>)}</ul>
               <div className="modal-actions"><Button disabled={busy} onClick={closeDialog}>Cancel</Button><Button variant="destructive" disabled={busy || !chosen.length} onClick={() => void run(() => bulkAction('delete'))}>{busy ? 'Deleting…' : `Delete ${chosen.length} ${chosen.length === 1 ? 'skill' : 'skills'}`}</Button></div>
             </> : dialog === "settings" ? (
               <>
+                <DeviceSettings devices={remotes} destinations={destinations} busy={busy || syncing}
+                  onConnect={(input, done) => void run(async () => { setRemotes(await api.connectDevice(input)); done(); })}
+                  onRemove={id => void run(async () => { setRemotes(await api.removeDevice(id)); await refresh(); })}
+                  onRetry={() => void run(async () => { try { await api.syncDevices(); } finally { setRemotes(await api.devices()); } })} />
                 <div className="settings-section-heading">
-                  <h3>Destinations</h3>
+                  <h3>Harnesses</h3>
                   <Button size="compact" disabled={busy || syncing} onClick={() => startAddDestination()}>
-                    <Plus size={14} />Add destination
+                    <Plus size={14} />Add harness
                   </Button>
                 </div>
                 <div className="destination-list">
@@ -653,7 +617,7 @@ function App() {
                         <Input
                           id="dest-add-name"
                           size="compact"
-                          aria-label="Destination name"
+                          aria-label="Harness name"
                           disabled={busy}
                           autoFocus
                           placeholder="Cursor"
@@ -665,7 +629,7 @@ function App() {
                           <Input
                             id="dest-add-path"
                             size="compact"
-                            aria-label="Destination folder"
+                            aria-label="Harness folder"
                             disabled={busy}
                             placeholder={isWindows ? "C:\\Users\\you\\.cursor\\skills" : "/Users/you/.cursor/skills"}
                             value={destDraft.path}
@@ -707,7 +671,7 @@ function App() {
                             <Input
                               id="dest-edit-name"
                               size="compact"
-                              aria-label="Destination name"
+                              aria-label="Harness name"
                               disabled={busy}
                               autoFocus
                               value={destDraft.name}
@@ -718,7 +682,7 @@ function App() {
                               <Input
                                 id="dest-edit-path"
                                 size="compact"
-                                aria-label="Destination folder"
+                                aria-label="Harness folder"
                                 disabled={busy}
                                 value={destDraft.path}
                                 onChange={event => setDestDraft(current => current ? { ...current, path: event.target.value } : current)}
@@ -775,7 +739,7 @@ function App() {
                           <Input
                             id="dest-add-name"
                             size="compact"
-                            aria-label="Destination name"
+                            aria-label="Harness name"
                             disabled={busy}
                             value={destDraft.name}
                             onChange={event => setDestDraft(current => current ? { ...current, name: event.target.value } : current)}
@@ -785,7 +749,7 @@ function App() {
                             <Input
                               id="dest-add-path"
                               size="compact"
-                              aria-label="Destination folder"
+                              aria-label="Harness folder"
                               disabled={busy}
                               autoFocus
                               placeholder={isWindows ? `C:\\Users\\you\\.${id}\\skills` : `/Users/you/.${id}/skills`}
@@ -821,20 +785,6 @@ function App() {
                       </div>
                     )
                   ))}
-                </div>
-                <h3>Default destinations</h3>
-                <div className="target-options">
-                  {destinations
-                    .filter((d) => d.writable)
-                    .map((d) => (
-                      <label key={d.id}>
-                        <Checkbox
-                          checked={targets.includes(d.id)}
-                          onCheckedChange={() => updateTargets(flip(targets, d.id))}
-                        />
-                        <DestinationIcon destination={d} />{d.name}
-                      </label>
-                    ))}
                 </div>
                 <h3>Sync</h3>
                 <div className="sync-settings">
@@ -892,7 +842,7 @@ function App() {
                     </AppAccordion>
                   )}
                 </div>
-                <div className="settings-actions"><Button disabled={busy || !skills.length} onClick={() => void showRestore()}>Undo setup…</Button><Button disabled={busy} onClick={() => void run(async () => { const nextSkills = await api.rescan(); const configured = await api.destinations(); setSkills(nextSkills); setDestinations(configured); syncSavedTargets(configured); })}>Rescan skills</Button></div>
+                <div className="settings-actions"><Button disabled={busy || !skills.length} onClick={() => void showRestore()}>Undo setup…</Button><Button disabled={busy} onClick={() => void run(async () => { const nextSkills = await api.rescan(); const configured = await api.destinations(); setSkills(nextSkills); setDestinations(configured); })}>Rescan skills</Button><Button disabled={busy} onClick={() => void run(async () => { await api.copyAuditPrompt(); setPromptCopied(true); })}><span aria-live="polite">{promptCopied ? "Copied" : "Copy audit prompt"}</span></Button></div>
               </>
             ) : (
               <>
@@ -933,12 +883,12 @@ function App() {
                 )}
                 {review?.kind === "setup" && (
                   <>
-                    <SetupReview preview={review.preview} selected={selected} onSelected={setSelected} editedNames={editedNames} onEditedNames={setEditedNames} destinations={destinations} busy={busy} targets={setupTargets} onTargets={setSetupTargets} />
+                    <SetupReview preview={review.preview} selected={selected} onSelected={setSelected} editedNames={editedNames} onEditedNames={setEditedNames} destinations={destinations} busy={busy} targets={localTargets(assignment, destinations)} assignment={<AssignmentFields value={assignment} onChange={setAssignment} devices={devices} harnesses={harnesses} busy={busy} />} />
                     <div className="modal-actions setup-actions">
                       <Button onClick={event => void showSetup(event.currentTarget)} disabled={busy}>Rescan</Button>
                       <Button onClick={closeDialog} disabled={busy}>Close</Button>
                       {review.preview.brokenLinks.length > 0 && <Button disabled={busy} onClick={() => void run(fixBrokenLinks)}>Fix broken links ({review.preview.brokenLinks.length})</Button>}
-                      <Button variant="secondary" disabled={busy || !selected.length || hasInvalidConflictNames(review.preview, selected, editedNames)} onClick={() => void run(applyReview)}>{busy ? "Working…" : `Add skills (${new Set(review.preview.skills.filter(skill => selected.includes(skill.id)).map(skill => skill.contentHash)).size})`}</Button>
+                      <Button variant="secondary" disabled={busy || !selected.length || !hasTarget(assignment, devices) || hasInvalidConflictNames(review.preview, selected, editedNames)} onClick={() => void run(applyReview)}>{busy ? "Working…" : `Add skills (${new Set(review.preview.skills.filter(skill => selected.includes(skill.id)).map(skill => skill.contentHash)).size})`}</Button>
                     </div>
                   </>
                 )}
@@ -974,7 +924,7 @@ function App() {
                         </ul>
                       </AppAccordion>
                     )}
-                    <div className="import-selection"><span>{selected.length} selected</span><Button disabled={busy} onClick={() => setSelected(setupSelection(review.preview, true))}>Reset selection</Button><Button disabled={busy} onClick={() => setSelected([])}>Clear</Button></div>
+                    {review.preview.skills.length > 1 && <div className="import-selection"><span>{selected.length} selected</span><Button disabled={busy} onClick={() => setSelected(setupSelection(review.preview, true))}>Reset selection</Button><Button disabled={busy} onClick={() => setSelected([])}>Clear</Button></div>}
                     <div className="review-list">
                       {review.preview.skills.filter((skill) => !skill.external && !review.preview.conflicts.some((conflict) => conflict.skillIds.includes(skill.id))).map((skill) => (
                         <div className="review-item" key={skill.id}>
@@ -1012,7 +962,7 @@ function App() {
                               </ul>
                             </AppAccordion>
                           )}
-                          {review.kind === "import" && skill.preview && <div className="content-preview"><Markdown skipHtml components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{skill.preview}</Markdown></div>}
+                          {review.kind === "import" && skill.preview && skill.preview.trim() !== skill.description.trim() && <div className="content-preview"><Markdown skipHtml components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{skill.preview}</Markdown></div>}
                         </div>
                       ))}
                       {review.preview.conflicts.length > 0 && <h3>Name conflicts</h3>}
@@ -1030,7 +980,7 @@ function App() {
                                 return <div className="review-item" key={skill.id}>
                                   <label>
                                     <Checkbox checked={selected.includes(skill.id)} disabled={skill.external || skill.issues.length > 0} onCheckedChange={() => setSelected((values) => updateSetupSelection(review.preview, values, skill.id))} />
-                                    <span><strong>{skill.name}</strong>{review.kind === "import" && <small>{skill.description}</small>}{review.kind === "import" && skill.preview && <div className="content-preview"><Markdown skipHtml components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{skill.preview}</Markdown></div>}</span>
+                                    <span><strong>{skill.name}</strong>{review.kind === "import" && <small>{skill.description}</small>}{review.kind === "import" && skill.preview && skill.preview.trim() !== skill.description.trim() && <div className="content-preview"><Markdown skipHtml components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{skill.preview}</Markdown></div>}</span>
                                   </label>
                                   <AppAccordion className="setup-locations" title={<>Source</>}><code>{skill.sourcePath ?? skill.path}</code></AppAccordion>
                                   {(conflict.managed.length > 0 || selectedHashes.size > 1) && selected.includes(skill.id) && firstForHash && <label className="conflict-name-label">Use name<Input className="conflict-name" aria-invalid={!!nameIssue} aria-describedby={nameIssue ? nameErrorId : undefined} aria-label={`Name for ${skill.name}`} value={editedNames[skill.id] ?? skill.name} onChange={(event) => setEditedNames((names) => { const next = { ...names, [skill.id]: event.target.value }; conflict.skillIds.forEach((candidateId) => { if (review.preview.skills.find((candidate) => candidate.id === candidateId)?.contentHash === skill.contentHash) next[candidateId] = event.target.value; }); return next; })} />{nameIssue && <span id={nameErrorId} className="setup-name-error">{nameIssue}</span>}</label>}
@@ -1070,20 +1020,7 @@ function App() {
                       </AppAccordion>
                     )}
                     {!review.preview.skills.length && !review.preview.issues.length && <p>No skills found.</p>}
-                    <h3>Destinations</h3>
-                    <div className="target-options">
-                      {destinations
-                        .filter((d) => d.writable)
-                        .map((d) => (
-                          <label key={d.id}>
-                            <Checkbox
-                              checked={targets.includes(d.id)}
-                              onCheckedChange={() => updateTargets(flip(targets, d.id))}
-                            />
-                            <DestinationIcon destination={d} />{d.name}
-                          </label>
-                        ))}
-                    </div>
+                    <AssignmentFields value={assignment} onChange={setAssignment} devices={devices} harnesses={harnesses} busy={busy} />
                     <div className="modal-actions">
                       <Button onClick={() => setReview(null)} disabled={busy}>Back</Button>
                       {review.kind === "import" && (review.preview.issues.length > 0 || review.preview.skills.some((skill) => skill.issues.length > 0)) && (
@@ -1093,7 +1030,7 @@ function App() {
                       )}
                       <Button
                         variant="secondary"
-                        disabled={busy || !targets.length || !selected.length || hasInvalidConflictNames(review.preview, selected, editedNames)}
+                        disabled={busy || !hasTarget(assignment, devices) || !selected.length || hasInvalidConflictNames(review.preview, selected, editedNames)}
                         onClick={() => void run(applyReview)}
                       >
                         {busy
@@ -1116,9 +1053,7 @@ function App() {
             {deleting && <><DialogTitle id="delete-title">{deleting.contentState === "missing" ? `Remove ${deleting.name} from collection?` : `Delete ${deleting.name}?`}</DialogTitle>
             {deleting.contentState === "missing" ? <p>Remove its saved record and related links.</p> : <p>
               This permanently deletes the skill files and removes its links
-              {deleting?.destinations.length
-                ? ` from ${deleting.destinations.map(destinationName).join(", ")}`
-                : ""}
+              {deviceNames(deleting) && ` from ${deviceNames(deleting)}`}
               .
             </p>}
             <div className="modal-actions">

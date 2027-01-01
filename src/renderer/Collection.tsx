@@ -2,40 +2,37 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type Dispatch, ty
 import { useReducedMotion } from 'motion/react';
 import {
   AlertCircle, ArrowDown, ArrowUp, Check, CircleDashed,
-  FolderOpen, Layers, LayoutGrid, LoaderCircle, Plus, RefreshCw,
-  Search, Settings, ToggleLeft, ToggleRight, X,
+  FolderOpen, Layers, ArrowLeftRight, LayoutGrid, LoaderCircle, Plus, RefreshCw,
+  Search, Settings, X,
 } from 'lucide-react';
-import type { BulkAction, Destination, SkillSummary, SyncStatus } from '../shared/types';
+import type { BulkAction, SkillSummary, SyncStatus } from '../shared/types';
 import { Button, RowMenu } from './AppControls';
-import { DestinationIcon } from './DestinationIcons';
+import { DeviceIcon, deviceSummary, everywhere, harnessSummary, hasTarget, onDevice, onHarness, type Harness, type SyncDevice } from './Assignment';
 import { Checkbox } from './components/ui/checkbox';
 import { Switch } from './components/ui/switch';
 
-const views = {
-  'All skills': LayoutGrid,
-  Enabled: ToggleRight,
-  Disabled: ToggleLeft,
-  'Needs review': AlertCircle,
-};
-type View = keyof typeof views;
-export { DestinationIcon };
+type View = 'all' | 'exceptions' | 'review' | `device:${string}`;
 export function needsRepair(skill: SkillSummary) {
   return skill.contentState === 'ready' && skill.enabled && skill.issues.some(issue => issue.message === 'Some links are missing.');
 }
 export function hasActiveLinks(skill: SkillSummary) {
   return !skill.enabled && skill.linkedDestinations.length > 0;
 }
-function inView(skill: SkillSummary, view: View) {
-  if (view === 'All skills') return true;
-  if (view === 'Needs review') return skill.contentState !== 'ready' || skill.issues.length > 0 || hasActiveLinks(skill);
-  return skill.contentState !== 'missing' && skill.enabled === (view === 'Enabled');
+function inView(skill: SkillSummary, view: View, harnesses: Harness[], devices: SyncDevice[]) {
+  const assignment = skill.assignment ?? everywhere;
+  if (view === 'all') return true;
+  if (view === 'exceptions') return !!assignment.deviceIds || harnessSummary(assignment, harnesses) !== null;
+  if (view === 'review') return skill.contentState !== 'ready' || skill.issues.length > 0 || hasActiveLinks(skill);
+  const device = devices.find(d => d.id === view.slice('device:'.length));
+  return skill.enabled && !!device && onDevice(assignment, device.id) && device.harnessIds.some(id => onHarness(assignment, id));
 }
 const normalize = (s: string) => s.toLowerCase().replace(/[-_./]+/g, ' ').trim();
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 interface CollectionProps {
   skills: SkillSummary[];
-  destinations: Destination[];
+  devices: SyncDevice[];
+  harnesses: Harness[];
   loaded: boolean;
   busy: boolean;
   workingRows: string[];
@@ -61,9 +58,8 @@ interface CollectionProps {
 }
 
 export function Collection(props: CollectionProps) {
-  const { skills, destinations, loaded, busy, workingRows, inert, chosen, setChosen, syncStatus, syncing } = props;
-  const [view, setView] = useState<View>('All skills');
-  const [agent, setAgent] = useState('');
+  const { skills, devices, harnesses, loaded, busy, workingRows, inert, chosen, setChosen, syncStatus, syncing } = props;
+  const [view, setView] = useState<View>('all');
   const [query, setQuery] = useState('');
   const [descending, setDescending] = useState(false);
   const search = useRef<HTMLInputElement>(null);
@@ -72,11 +68,17 @@ export function Collection(props: CollectionProps) {
   const keyboardRow = useRef<{ id: string; position: number } | null>(null);
   const reduceMotion = useReducedMotion();
   const isMac = window.skillsManager.platform === 'darwin';
-  const isConfigured = (id: string) => destinations.some(d => d.id === id && d.writable);
-  const destinationName = (id: string) => destinations.find(d => d.id === id)?.name ?? id;
+  const views: { id: View; name: string; icon: ReactNode }[] = [
+    { id: 'all', name: 'All skills', icon: <LayoutGrid size={17} /> },
+    { id: 'exceptions', name: 'Exceptions', icon: <ArrowLeftRight size={17} /> },
+    { id: 'review', name: 'Needs review', icon: <AlertCircle size={17} /> },
+  ];
+  const deviceViews = devices.map(device => ({ id: `device:${device.id}` as View, name: device.name, icon: <DeviceIcon id={device.id} />, error: device.error }));
+  const title = [...views, ...deviceViews].find(item => item.id === view)?.name;
+  const count = (id: View) => skills.filter(s => inView(s, id, harnesses, devices)).length;
   useEffect(() => {
-    if (agent && !destinations.some(d => d.id === agent && d.writable)) setAgent('');
-  }, [agent, destinations]);
+    if (!title) setView('all');
+  }, [title]);
   const index = useMemo(() => skills.map(skill => ({
     skill, name: normalize(skill.name),
     text: normalize([skill.name, skill.linkName, skill.description, ...skill.sources.map(s => s.repository ?? s.path)].join(' ')),
@@ -86,10 +88,10 @@ export function Collection(props: CollectionProps) {
     const words = term.split(/\s+/);
     const rank = (name: string) => name === term ? 0 : name.startsWith(term) ? 1 : words.every(w => name.includes(w)) ? 2 : 3;
     return index
-      .filter(({ skill, text }) => inView(skill, view) && (!agent || skill.destinations.includes(agent)) && words.every(word => text.includes(word)))
+      .filter(({ skill, text }) => inView(skill, view, harnesses, devices) && words.every(word => text.includes(word)))
       .sort((a, b) => rank(a.name) - rank(b.name) || (descending ? -1 : 1) * collator.compare(a.name, b.name))
       .map(item => item.skill);
-  }, [index, query, view, agent, descending]);
+  }, [index, query, view, harnesses, devices, descending]);
   const selected = filtered.filter(s => chosen.includes(s.id));
   const allSelected = selected.length > 0 && selected.length === filtered.length;
   const syncIssue = syncStatus?.lastResult && (!syncStatus.lastResult.ok || syncStatus.lastResult.conflicts.length > 0);
@@ -100,7 +102,7 @@ export function Collection(props: CollectionProps) {
     setChosen([]);
     anchor.current = null;
     list.current?.scrollTo(0, 0);
-  }, [query, view, agent, setChosen]);
+  }, [query, view, setChosen]);
   useEffect(() => {
     setChosen(ids => ids.some(id => !filtered.some(skill => skill.id === id))
       ? ids.filter(id => filtered.some(skill => skill.id === id)) : ids);
@@ -120,13 +122,12 @@ export function Collection(props: CollectionProps) {
       } else if (e.key === 'Escape' && !props.detailId) {
         if (chosen.length) setChosen([]);
         else if (query) { setQuery(''); search.current?.focus(); }
-        else if (agent) setAgent('');
-        else setView('All skills');
+        else setView('all');
       }
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [inert, busy, props.detailId, props.onImport, chosen.length, query, agent, setChosen]);
+  }, [inert, busy, props.detailId, props.onImport, chosen.length, query, setChosen]);
 
   function selectRow(id: string, range: boolean) {
     const from = range ? filtered.findIndex(s => s.id === anchor.current) : -1;
@@ -150,23 +151,22 @@ export function Collection(props: CollectionProps) {
     }
   }, [filtered, workingRows, inert]);
 
-  function clearFilters() { setView('All skills'); setAgent(''); setQuery(''); search.current?.focus(); }
+  function clearFilters() { setView('all'); setQuery(''); search.current?.focus(); }
   return <>
     <aside className="app-sidebar" inert={inert}>
       <div className="brand"><span className="brand-symbol"><Layers size={20} strokeWidth={2.2} /></span>Skills Manager</div>
       <nav aria-label="Collection">
-        {(Object.keys(views) as View[]).map(item => {
-          const count = skills.filter(s => inView(s, item)).length;
-          if (item === 'Needs review' && !count && view !== item) return null;
-          const Icon = views[item];
-          return <button key={item} aria-pressed={view === item} className={item === 'Needs review' ? 'warning' : ''}
-            onClick={() => setView(item)}><Icon size={17} />{item}<span className="nav-count">{count}</span></button>;
+        {views.map(item => {
+          const total = count(item.id);
+          if (item.id === 'review' && !total && view !== 'review') return null;
+          return <button key={item.id} aria-pressed={view === item.id} className={item.id === 'review' ? 'warning' : ''}
+            onClick={() => setView(item.id)}>{item.icon}{item.name}<span className="nav-count">{total}</span></button>;
         })}
-        <h2>Destinations</h2>
-        {destinations.filter(d => d.writable).map(d => <button key={d.id} aria-pressed={agent === d.id} title={d.name}
-          onClick={() => setAgent(agent === d.id ? '' : d.id)}>
-          <DestinationIcon destination={d} /><span className="nav-label">{d.name}</span>
-          {agent === d.id ? <X className="nav-count" size={14} /> : <span className="nav-count">{skills.filter(s => s.destinations.includes(d.id)).length}</span>}
+        <h2>Devices</h2>
+        {deviceViews.map(item => <button key={item.id} aria-pressed={view === item.id} className={item.error ? 'warning' : ''} title={item.error ?? item.name}
+          onClick={() => setView(item.id)}>
+          {item.icon}<span className="nav-label">{item.name}</span>
+          {item.error && <AlertCircle size={14} aria-label="Sync failed" />}<span className="nav-count">{count(item.id)}</span>
         </button>)}
       </nav>
       <div className="sidebar-actions">
@@ -181,8 +181,7 @@ export function Collection(props: CollectionProps) {
     </aside>
     <main className="collection" inert={inert} aria-busy={busy}>
       <header className="toolbar">
-        <h1>{view}</h1>
-        {agent && <button className="filter-chip" onClick={() => setAgent('')}><DestinationIcon id={agent} destination={destinations.find(d => d.id === agent)} />{destinationName(agent)}<X size={13} /></button>}
+        <h1>{title}</h1>
         <div className="search">
           <Search size={16} />
           <input ref={search} type="text" aria-label="Search skills" placeholder="Search skills" autoFocus spellCheck={false}
@@ -209,7 +208,7 @@ export function Collection(props: CollectionProps) {
           {selected.length ? <div className="bulk-bar" aria-label="Selected skills">
             <span role="status">{selected.length} selected</span>
             {selected.some(s => s.contentState === 'changed') && <Button disabled={busy || selected.some(s => !['ready', 'changed'].includes(s.contentState))} onClick={e => props.onBulk('keep', e.currentTarget)}>Keep current files</Button>}
-            <Button disabled={busy || selected.some(s => s.contentState !== 'ready' || !s.destinations.some(isConfigured))} onClick={e => props.onBulk('enable', e.currentTarget)}>Enable</Button>
+            <Button disabled={busy || selected.some(s => s.contentState !== 'ready' || !hasTarget(s.assignment ?? everywhere, devices))} onClick={e => props.onBulk('enable', e.currentTarget)}>Enable</Button>
             <Button disabled={busy || selected.some(s => s.contentState === 'missing')} onClick={e => props.onBulk('disable', e.currentTarget)}>Disable</Button>
             <Button variant="ghost" className="danger-text text-red-400" disabled={busy || selected.some(s => s.contentState === 'missing')} onClick={e => props.onBulk('delete', e.currentTarget)}>Delete</Button>
             <Button variant="ghost" aria-label="Clear selection" onClick={() => setChosen([])}><X size={15} /></Button>
@@ -217,7 +216,7 @@ export function Collection(props: CollectionProps) {
             <button className="sort-button" onClick={() => setDescending(!descending)} aria-label={descending ? 'Sort A to Z' : 'Sort Z to A'}>
               Skill {descending ? <ArrowDown size={13} /> : <ArrowUp size={13} />}<span aria-live="polite">{filtered.length}</span>
             </button>
-            <span className="dest-heading">Destinations</span>
+            <span className="dest-heading">Sync to</span>
             <span className="enabled-heading">Enabled</span>
           </>}
         </div>
@@ -231,7 +230,10 @@ export function Collection(props: CollectionProps) {
             const changed = skill.contentState === 'changed';
             const missing = skill.contentState === 'missing';
             const ready = skill.contentState === 'ready';
-            const destinationsLabel = skill.destinations.map(id => isConfigured(id) ? destinationName(id) : `${id} (Not configured)`).join(', ');
+            const assignment = skill.assignment ?? everywhere;
+            const onDevices = deviceSummary(assignment, devices);
+            const onHarnesses = harnessSummary(assignment, harnesses);
+            const onlyDevice = assignment.deviceIds && devices.filter(d => onDevice(assignment, d.id));
             const open = (origin: HTMLElement, edit = false) => props.onOpen(skill, origin, edit);
             return <article key={skill.id} className={['skill-row', props.detailId === skill.id && 'current', chosen.includes(skill.id) && 'is-selected'].filter(Boolean).join(' ')}>
               <Checkbox aria-label={`Select ${skill.name}`} disabled={busy} checked={chosen.includes(skill.id)}
@@ -258,10 +260,10 @@ export function Collection(props: CollectionProps) {
                 : !ready ? <button className="quick-fix" onClick={e => open(e.currentTarget)}><AlertCircle size={14} />{missing ? 'Files missing' : 'Files need review'}</button>
                 : needsRepair(skill) ? <button className="quick-fix" disabled={blocked} onClick={() => props.onToggle(skill, true)}>Repair</button>
                 : hasActiveLinks(skill) ? <button className="quick-fix" disabled={blocked} onClick={() => props.onRemoveLinks(skill.id)}>Remove active links</button>
-                : <button className="tool-stack" aria-label={`Edit locations for ${skill.name}`} title={destinationsLabel || 'Edit locations'} disabled={blocked} onClick={e => open(e.currentTarget, true)}>
-                  {skill.destinations.slice(0, 4).map(id => <DestinationIcon key={id} id={id} destination={destinations.find(d => d.id === id)} unmapped={!isConfigured(id)} />)}
-                  {skill.destinations.length > 4 && <span>+{skill.destinations.length - 4}</span>}
-                  {!skill.destinations.length && <><Plus size={14} />Destinations</>}
+                : <button className="sync-scope" aria-label={`Edit sync for ${skill.name}`} title={[onDevices, onHarnesses].filter(Boolean).join(' · ') || undefined} disabled={blocked} onClick={e => open(e.currentTarget, true)}>
+                  {!onDevices && !onHarnesses && <span className="sync-everywhere">Everywhere</span>}
+                  {onDevices && <span>{onlyDevice?.length === 1 && <DeviceIcon id={onlyDevice[0]!.id} size={15} />}<span>{onDevices}</span></span>}
+                  {onHarnesses && <small>{onHarnesses}</small>}
                 </button>}
               </div>
               <div className="row-toggle">
@@ -270,7 +272,7 @@ export function Collection(props: CollectionProps) {
                     disabled={busy} aria-busy={working || undefined} className="skill-toggle [&>span]:sr-only px-1" onToggle={() => { if (!working) props.onToggle(skill); }} /> : <CircleDashed size={15} />}
               </div>
               <RowMenu label={`Actions for ${skill.name}`} actions={[
-                ...(ready ? [{ label: 'Edit locations', disabled: blocked, onSelect: (origin: HTMLButtonElement | null) => { if (origin) open(origin, true); } }] : []),
+                ...(ready ? [{ label: 'Edit sync', disabled: blocked, onSelect: (origin: HTMLButtonElement | null) => { if (origin) open(origin, true); } }] : []),
                 ...(!missing ? [{ label: props.revealLabel, disabled: blocked, onSelect: () => props.onReveal(skill.id) }] : []),
                 { label: missing ? 'Remove from collection' : 'Delete skill', destructive: true, disabled: blocked, onSelect: origin => props.onDelete(skill, origin ?? undefined) },
               ]} />
@@ -281,7 +283,7 @@ export function Collection(props: CollectionProps) {
       {(!loaded || !filtered.length) && <div className="empty">
         {!loaded ? <LoaderCircle className="spin" size={24} aria-label="Loading…" /> : <>
           <Layers size={32} />
-          <h2>{!skills.length ? 'Bring your skills together' : query || agent ? 'No matching skills' : view === 'Needs review' ? 'No issues' : `No ${view.toLowerCase()} skills`}</h2>
+          <h2>{!skills.length ? 'Bring your skills together' : query ? 'No matching skills' : view === 'review' ? 'No issues' : view === 'exceptions' ? 'No exceptions' : 'No skills on this device'}</h2>
           {!skills.length ? <Button variant="secondary" disabled={busy} onClick={e => props.onSetup(e.currentTarget)}><FolderOpen size={16} />Review existing skills</Button>
             : <Button disabled={busy} onClick={clearFilters}>Show all skills</Button>}
         </>}

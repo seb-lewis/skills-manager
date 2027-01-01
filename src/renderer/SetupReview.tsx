@@ -3,8 +3,7 @@ import { Checkbox } from "./components/ui/checkbox";
 import { RadioGroup, RadioItem } from "./components/ui/radio-group";
 import { Tabs, TabsItem, TabsPanel } from "./components/ui/tabs";
 import { Button, AppAccordion } from "./AppControls";
-import { DestinationIcon } from "./DestinationIcons";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { validName, sameName, isInsideDisplayPath, joinDisplayPath, hasDisplayPathSegment } from "../shared/validation";
 import type { Destination, ScannedSkill, SetupPreview } from "../shared/types";
 
@@ -16,7 +15,7 @@ type Props = {
   onEditedNames: (names: Record<string, string>) => void;
   destinations: Destination[];
   targets: string[];
-  onTargets: (ids: string[]) => void;
+  assignment: ReactNode;
   busy: boolean;
 };
 
@@ -38,7 +37,7 @@ function Locations({ paths }: { paths: string[] }) {
   return <AppAccordion className="setup-locations" title={<>Locations ({paths.length})</>}><ul>{paths.map(path => <li key={path}><code>{path}</code></li>)}</ul></AppAccordion>;
 }
 
-export function SetupReview({ preview, selected, onSelected, editedNames, onEditedNames, destinations, targets, onTargets, busy }: Props) {
+export function SetupReview({ preview, selected, onSelected, editedNames, onEditedNames, destinations, targets, assignment, busy }: Props) {
   const tabId = useId();
   const [section, setSection] = useState<"new" | "conflicts">(() => {
     const conflicts = new Set(preview.conflicts.flatMap(conflict => conflict.skillIds));
@@ -86,10 +85,12 @@ export function SetupReview({ preview, selected, onSelected, editedNames, onEdit
     const linkName = existing?.linkName ?? renamed ?? [...group].sort((a, b) => a.path.localeCompare(b.path))[0]!.linkName;
     const originals = locations(group);
     if (existing && !existing.enabled) return <AppAccordion className="setup-locations" title={<>File changes</>} triggerLabel={`File changes for ${first.name}`}><strong>Keep disabled stored copy</strong><code>{existing.canonicalPath}</code><strong>Remove duplicate entries</strong>{originals.map(file => <code key={file}>{file}</code>)}</AppAccordion>;
-    const targetIds = [...new Set([...group.flatMap(skill => skill.destinations), ...targets, ...(existing?.destinations ?? [])])];
+    const roots = destinations.filter(destination => destination.writable && targets.includes(destination.id));
+    const replaced = originals.filter(file => roots.some(root => isInsideDisplayPath(root.path, file)));
+    const removed = originals.filter(file => !replaced.includes(file));
     const preferred = [...(existing?.sources.filter(source => source.replaced).map(source => source.path) ?? []), ...originals];
-    const links = targetIds.map(id => destinations.find(destination => destination.id === id)).filter((destination): destination is Destination => !!destination?.writable).map(destination => preferred.find(file => isInsideDisplayPath(destination.path, file)) ?? joinDisplayPath(destination.path, linkName)).filter(file => !originals.includes(file));
-    return <AppAccordion className="setup-locations" title={<>File changes</>} triggerLabel={`File changes for ${first.name}`}><strong>{existing ? 'Use stored copy' : 'Copy to'}</strong><code>{existing?.canonicalPath ?? joinDisplayPath(preview.storePath, linkName)}</code><strong>Replace with links</strong>{originals.map(file => <code key={file}>{file}</code>)}{links.length > 0 && <><strong>Create links</strong>{links.map(file => <code key={file}>{file}</code>)}</>}</AppAccordion>;
+    const links = roots.map(destination => preferred.find(file => isInsideDisplayPath(destination.path, file)) ?? joinDisplayPath(destination.path, linkName)).filter(file => !originals.includes(file));
+    return <AppAccordion className="setup-locations" title={<>File changes</>} triggerLabel={`File changes for ${first.name}`}><strong>{existing ? 'Use stored copy' : 'Copy to'}</strong><code>{existing?.canonicalPath ?? joinDisplayPath(preview.storePath, linkName)}</code>{replaced.length > 0 && <><strong>Replace with links</strong>{replaced.map(file => <code key={file}>{file}</code>)}</>}{removed.length > 0 && <><strong>Remove</strong>{removed.map(file => <code key={file}>{file}</code>)}</>}{links.length > 0 && <><strong>Create links</strong>{links.map(file => <code key={file}>{file}</code>)}</>}</AppAccordion>;
   }
   return <>
     <div className="setup-sections"><Tabs size="compact" selectedIndex={selectedTab} onSelect={index => setSection(index === 0 ? 'new' : 'conflicts')} idPrefix={tabId} aria-label="Setup sections">
@@ -163,7 +164,7 @@ export function SetupReview({ preview, selected, onSelected, editedNames, onEdit
       {preview.issues.length > 0 && <AppAccordion className="review-notices" title={<>Unavailable paths ({preview.issues.length})</>}><ul>{preview.issues.map((issue, index) => <li key={index}><strong>{issue.message}</strong><code>{issue.path}</code>{preview.brokenLinks.some(link => link.path === issue.path) && <small>{preview.brokenLinks.find(link => link.path === issue.path)?.kind === "restore" ? "Restore link" : "Remove link"}</small>}</li>)}</ul></AppAccordion>}
       {unavailable.length > 0 && <AppAccordion className="review-notices" title={<>Unavailable skills ({unavailable.length})</>}><ul>{unavailable.map(skill => <li key={skill.id}><strong>{skill.name}</strong><Locations paths={locations([skill])} />{skill.issues.map((issue, index) => <small key={index}>{issue.message}</small>)}</li>)}</ul></AppAccordion>}
       {external.length > 0 && <AppAccordion className="review-notices" title={<>External skills ({external.length})</>}><ul>{external.map(skill => <li key={skill.id}><strong>{skill.name}</strong><Locations paths={locations([skill])} />{skill.issues.map((issue, index) => <small key={index}>{issue.message}</small>)}</li>)}</ul></AppAccordion>}
-      <AppAccordion className="setup-destinations" title={<>Add destinations</>}><div className="target-options">{destinations.filter(destination => destination.writable).map(destination => <label key={destination.id}><Checkbox disabled={busy} checked={targets.includes(destination.id)} onCheckedChange={() => onTargets(targets.includes(destination.id) ? targets.filter(id => id !== destination.id) : [...targets, destination.id])} /><DestinationIcon destination={destination} />{destination.name}</label>)}</div></AppAccordion>
+      {assignment}
     </div>
   </>;
 }

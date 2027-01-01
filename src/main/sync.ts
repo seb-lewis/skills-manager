@@ -694,7 +694,8 @@ async function reconcileSkillLinks(
   issues: Issue[],
   options: { isNewSkill?: boolean; getLinkIndex?: () => Promise<DestinationLinkIndex> } = {},
 ): Promise<void> {
-  const validDestinations = [...new Set(desiredDestinations)].filter(validDestinationId);
+  // Controller-specific selections stay local even when a peer changes its links.
+  const validDestinations = skill.assignment ? skill.destinations : [...new Set(desiredDestinations)].filter(validDestinationId);
   const mappedDestinations = validDestinations.filter(id =>
     tx.paths.destinations.some(root => root.id === id && root.writable),
   );

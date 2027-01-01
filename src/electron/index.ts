@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createBridgeService } from './serviceAdapter'
 import { isHeadlessArgs, runHeadless } from '../main/headless'
 import { createSyncScheduler, isAutoSyncEnabled, normalizeSyncConfig, readSyncConfig } from '../main/sync'
-import type { DestinationInput, DestinationUpdateInput, ImportApply, SyncConfig } from '../shared/types'
+import type { Assignment, DeviceInput, RemoteDevice, DestinationInput, DestinationUpdateInput, ImportApply, SyncConfig } from '../shared/types'
 
 const cliArgs = process.argv.slice(app.isPackaged ? 1 : 2)
 const headless = isHeadlessArgs(cliArgs)
@@ -28,6 +28,19 @@ function text(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 4096 || value.includes('\0')) throw new Error('Invalid text.')
   return value
 }
+function assignment(value: unknown): Assignment {
+  const { deviceIds, excludedHarnesses } = value as Assignment
+  if (!Array.isArray(excludedHarnesses) || (deviceIds !== undefined && !Array.isArray(deviceIds))) throw new Error('Invalid selection.')
+  return { deviceIds: deviceIds?.map(text), excludedHarnesses: excludedHarnesses.map(text) }
+}
+
+function deviceInput(value: unknown): DeviceInput {
+  const { id, name, host, user, port, paths } = value as RemoteDevice
+  if (!paths || typeof paths !== 'object' || Array.isArray(paths) || !Object.keys(paths).length) throw new Error('Choose a harness.')
+  const entries = Object.entries(paths).map(([id, folder]) => [text(id), text(folder)])
+  return { id: id === undefined ? undefined : text(id), name: text(name), host: text(host), user: user === undefined ? undefined : text(user), port, paths: Object.fromEntries(entries) }
+}
+
 function selection(value: unknown): ImportApply {
   if (!value || typeof value !== 'object' || !('previewId' in value) || !('skillIds' in value) || !('destinations' in value)) throw new Error('Invalid selection.')
   const { previewId, skillIds, destinations } = value
@@ -38,7 +51,7 @@ function selection(value: unknown): ImportApply {
     if (!entry || typeof entry !== 'object' || !('skillId' in entry) || !('name' in entry)) throw new Error('Invalid selection.')
     return { skillId: text(entry.skillId), name: text(entry.name) }
   })
-  return { previewId: text(previewId), skillIds: skillIds.map(text), destinations: destinations.map(text), ...(parsedNames ? { names: parsedNames } : {}) }
+  return { assignment: 'assignment' in value && value.assignment !== undefined ? assignment(value.assignment) : undefined, previewId: text(previewId), skillIds: skillIds.map(text), destinations: destinations.map(text), ...(parsedNames ? { names: parsedNames } : {}) }
 }
 
 function destinationInput(value: unknown): DestinationInput {
@@ -116,6 +129,7 @@ if (headless) {
   let showOrCreateWindow: (() => void) | undefined
   let resolvedPaths: ReturnType<typeof createBridgeService>['paths'] | undefined
   let scheduler: ReturnType<typeof createSyncScheduler> | undefined
+  let hasDevices = false
   let cleanupBridge: (() => Promise<void>) | undefined
 
   if (backgroundLaunch) {
@@ -155,7 +169,7 @@ if (headless) {
       .then(async () => {
         if (!resolvedPaths) return false
         const config = await readSyncConfig(resolvedPaths).catch(() => normalizeSyncConfig(null))
-        return isAutoSyncEnabled(config)
+        return hasDevices || isAutoSyncEnabled(config)
       })
       .then(autoSyncActive => {
         if (cleaningUp || window || pendingShowWindow || autoSyncActive) return
@@ -166,7 +180,12 @@ if (headless) {
   void app.whenReady().then(async () => {
     nativeTheme.themeSource = 'dark'
     if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
-    const { paths, bridge, cleanup, ready, scheduledSync } = createBridgeService(() => scheduler?.reschedule())
+    const notify = () => {
+      if (window && !window.isDestroyed()) window.webContents.send('skills:changed')
+    }
+    const { paths, bridge, cleanup, ready, scheduledSync, devices } = createBridgeService(() => scheduler?.reschedule(), notify)
+    hasDevices = (await devices.list()).length > 0
+    void ready.then(devices.schedule).catch(() => undefined)
     resolvedPaths = paths
     cleanupBridge = cleanup
     // Bridge calls retain the recovery error until a rescan retries it.
@@ -179,16 +198,38 @@ if (headless) {
       return result
     }
     let importGeneration = 0
+    const mutations = new Set(['connectDevice', 'setAssignment', 'setupApply', 'importApply', 'enable', 'disable', 'bulk', 'delete',
+      'removeMissing', 'acceptChanges', 'restoreApply', 'rescan', 'syncNow', 'addDestination', 'removeDestination', 'setDestinations'])
     const register = (name: string, action: (payload: unknown) => Promise<unknown>) => {
       ipcMain.handle(`skills:${name}`, (event, payload: unknown) => {
         if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== allowedPage) throw new Error('Untrusted request.')
         const generation = name === 'importPreview' ? ++importGeneration : importGeneration
         return enqueue(() => {
           if (name === 'importPreview' && generation !== importGeneration) throw new Error('Import canceled.')
-          return action(payload)
+          return action(payload).then(result => {
+            if (mutations.has(name) && hasDevices) devices.schedule()
+            return result
+          })
         })
       })
     }
+    register('devices', () => bridge.devices())
+    register('connectDevice', async value => {
+      const result = await bridge.connectDevice(deviceInput(value))
+      hasDevices = true
+      return result
+    })
+    register('removeDevice', async value => {
+      const result = await bridge.removeDevice(text(value))
+      hasDevices = result.length > 0
+      return result
+    })
+    register('syncDevices', () => bridge.syncDevices())
+    register('setAssignment', value => {
+      const raw = value as { id: unknown; assignment: unknown }
+      return bridge.setAssignment(text(raw.id), assignment(raw.assignment))
+    })
+    register('copyAuditPrompt', () => bridge.copyAuditPrompt())
     register('bulk', value => {
       if (!value || typeof value !== 'object' || !('action' in value) || !('ids' in value) || !Array.isArray(value.ids) || !value.ids.length || value.ids.length > 10000 || !['enable', 'disable', 'delete', 'keep'].includes(String(value.action))) throw new Error('Invalid bulk action.');
       return bridge.bulk(value.action as 'enable' | 'disable' | 'delete' | 'keep', value.ids.map(text));
@@ -290,12 +331,13 @@ if (headless) {
       paths,
       () => enqueue(() => scheduledSync()),
       result => {
+        if (result.changed && hasDevices) devices.schedule()
         if (result.changed && window && !window.isDestroyed()) {
           window.webContents.send('skills:changed')
         }
       },
       () => {
-        if (cleaningUp || window || pendingShowWindow) return
+        if (cleaningUp || window || pendingShowWindow || hasDevices) return
         if (process.platform !== 'darwin' || !dockVisible) app.quit()
       },
     )
@@ -306,7 +348,7 @@ if (headless) {
       pendingShowWindow = false
       showOrCreateWindow()
       scheduler.start()
-    } else if (isAutoSyncEnabled(initialConfig)) {
+    } else if (hasDevices || isAutoSyncEnabled(initialConfig)) {
       scheduler.start()
     } else {
       app.quit()
